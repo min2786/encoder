@@ -135,7 +135,7 @@ function paintJob() {
     $('#jobTitle').textContent = !f.ok ? '변환하지 못했습니다' : f.failed ? `영상 ${f.ok}개를 변환하고 ${f.failed}개는 실패했습니다` : `영상 ${f.ok}개를 모두 변환했습니다`;
     $('#jobSub').textContent = f.ok ? `원본 ${size(orig)}, 변환 후 ${size(f.total)}. 아래 영상을 다른 창으로 끌어다 놓을 수 있습니다.` : '오른쪽 로그에서 이유를 확인하세요.'; $('#remain').textContent = '걸린 시간 ' + clock(f.seconds);
     stats([['성공', f.ok + '개'], ['실패', f.failed + '개'], ['저장 용량', f.ok ? size(f.total) : '-']]);
-    $('#openDir').disabled = $('#kakao').disabled = !f.ok;
+    $('#openDir').disabled = !f.ok;
   }
 }
 function stats(list) { const box = $('#stats'); while (box.children.length < list.length) box.append(el('div', {}, el('span'), el('b'))); list.forEach(([k, v], i) => { box.children[i].firstChild.textContent = k; box.children[i].lastChild.textContent = v; }); }
@@ -166,41 +166,9 @@ async function paintHistory() {
   const when = (t) => { const d = new Date(t), hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; return (day(t) === today ? '오늘 ' : day(t) === yest ? '어제 ' : `${d.getMonth() + 1}월 ${d.getDate()}일 `) + hm; };
   $('#hisList').classList.toggle('center', !list.length);
   $('#hisList').replaceChildren(...(list.length ? list.map((h) => {
-    const open = el('button', { className: 'white', onclick: () => sid.openOut(h.id) }, svg(ICON.folder), '폴더 열기'), kk = el('button', { className: 'kk', onclick: () => openKakao([h.id]) }, el('img', { src: 'assets/kakaotalk.png', alt: '' })); kk.setAttribute('aria-label', h.name + ' 카톡으로 보내기');
-    return el('div', { className: 'h' + (h.exists ? '' : ' gone') }, el('img', { className: 'p', src: h.thumb, alt: '' }), el('div', {}, el('b', { textContent: h.name, title: h.name }), el('span', { textContent: h.exists ? when(h.time) : '파일이 옮겨졌거나 지워졌습니다' })), el('span', { className: 'pn', textContent: h.preset }), el('span', { className: 'ps', textContent: size(h.size) }), open, kk);
+    const open = el('button', { className: 'white', onclick: () => sid.openOut(h.id) }, svg(ICON.folder), '폴더 열기');
+    return el('div', { className: 'h' + (h.exists ? '' : ' gone') }, el('img', { className: 'p', src: h.thumb, alt: '' }), el('div', {}, el('b', { textContent: h.name, title: h.name }), el('span', { textContent: h.exists ? when(h.time) : '파일이 옮겨졌거나 지워졌습니다' })), el('span', { className: 'pn', textContent: h.preset }), el('span', { className: 'ps', textContent: size(h.size) }), open);
   }) : [el('h1', { textContent: '완료한 작업이 없습니다' }), el('p', { textContent: '변환한 영상이 여기에 쌓입니다.' })]));
-}
-
-/* 카톡: 열려 있는 채팅방을 고르고, 방 이름이 적힌 버튼을 눌러야 보냄 */
-const kk = { rooms: [], pick: null, busy: false, timer: null, outs: [] };
-function openKakao(ids) {
-  Object.assign(kk, { outs: ids, pick: null, rooms: [] }); $('#sendMsg').textContent = ''; $('#kakaoDlg').showModal(); paintRooms();
-  clearInterval(kk.timer);
-  const look = async () => {
-    if (!$('#kakaoDlg').open) { clearInterval(kk.timer); return; }
-    if (kk.busy) return;
-    const list = await sid.kakaoRooms();
-    if (JSON.stringify(list) === JSON.stringify(kk.rooms)) return;
-    kk.rooms = list;
-    if (kk.pick && !list.some((r) => r.id === kk.pick.id && r.title === kk.pick.title)) kk.pick = null;
-    paintRooms();
-  };
-  kk.timer = setInterval(look, 1500); look();
-}
-function paintRooms() {
-  $('#rooms').hidden = !kk.rooms.length; $('#noRooms').hidden = !!kk.rooms.length;
-  $('#rooms').replaceChildren(...kk.rooms.map((r) => el('label', { title: r.title }, el('input', { type: 'radio', name: 'room', checked: kk.pick?.id === r.id, disabled: kk.busy, onchange: () => { kk.pick = r; $('#sendMsg').textContent = ''; paintSend(); } }), el('span', { textContent: r.title }))));
-  paintSend();
-}
-function paintSend() { $('#send').disabled = !kk.pick || kk.busy; $('#kkClose').disabled = kk.busy; $('#send span').textContent = kk.busy ? '보내는 중' : kk.pick ? `${kk.pick.title}에 영상 ${kk.outs.length}개 보내기` : '채팅방을 고르세요'; }
-async function sendKakao() {
-  if (!kk.pick || kk.busy) return;
-  const room = kk.pick; let msg, bad = false;
-  kk.busy = true; $('#sendMsg').textContent = '보내는 동안 마우스와 키보드를 잠시 쓰지 마세요.'; $('#sendMsg').className = ''; paintRooms();
-  try { const n = await sid.kakaoSend({ id: room.id, title: room.title, outs: kk.outs }); msg = `${room.title}에 영상 ${n}개를 보냈습니다. 채팅방에서 확인하세요.`; addLog({ tag: '전송', text: msg }); }
-  catch (e) { msg = String(e); bad = true; addLog({ tag: '오류', text: '카톡 전송: ' + msg }); }
-  kk.busy = false; kk.pick = null; // 같은 방에 두 번 보내지 않도록 선택을 푼다
-  $('#sendMsg').textContent = msg; $('#sendMsg').className = bad ? 'bad' : ''; paintRooms();
 }
 
 /* 설정과 업데이트 */
@@ -247,9 +215,7 @@ const view = (v) => { B.dataset.view = v; paintUpdate(); if (v === 'main') fit()
   click('#pickDir', async () => { st.set = await sid.pickDir(); paint(); }); $('#dir').onchange = (e) => { save('useDir', e.target.value === 'custom'); paint(); };
   click('#stop', () => $('#stopDlg').showModal()); click('#stopNo', () => $('#stopDlg').close()); click('#stopYes', () => sid.cancel());
   click('.savelog', () => { const d = new Date(), z = (n) => String(n).padStart(2, '0'); sid.saveLog(`SID Encoder 로그 ${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}${z(d.getMinutes())}.txt`, st.logs.join('\n')); });
-  click('#again', async () => { B.dataset.job = ''; st.finish = null; tab('enc'); await drop([...st.files]); }); click('#openDir', () => sid.openOut(outs()[0])); click('#kakao', () => openKakao(outs()));
-  click('#send', sendKakao); click('#kkClose', () => $('#kakaoDlg').close()); $('#kakaoDlg').oncancel = (e) => { if (kk.busy) e.preventDefault(); };
-  click('#kakaoOpen', async () => { if (!(await sid.kakaoOpen())) { $('#sendMsg').textContent = '카톡을 찾지 못했습니다. 직접 열어 주세요.'; $('#sendMsg').className = 'bad'; } });
+  click('#again', async () => { B.dataset.job = ''; st.finish = null; tab('enc'); await drop([...st.files]); }); click('#openDir', () => sid.openOut(outs()[0]));
   click('#settings', () => view('set')); click('#newver', () => view('set')); click('#setBack', () => view('main')); click('#help', () => $('#helpDlg').showModal()); click('#helpClose', () => $('#helpDlg').close());
   click('#uBtn', () => ({ idle: sid.checkUpdate, latest: sid.checkUpdate, found: sid.installUpdate, done: sid.restart })[st.update.stage]?.());
   $('#optNotify').checked = st.set.notify; $('#optNotify').onchange = (e) => save('notify', e.target.checked); $('#optGpu').checked = st.set.gpu; $('#optGpu').onchange = (e) => save('gpu', e.target.checked); $('#optFps').value = st.set.fps; $('#optFps').onchange = (e) => save('fps', Number(e.target.value));

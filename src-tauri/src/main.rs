@@ -1,6 +1,4 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-mod kakao;
-
 use sid_encoder_core::engine::{self, Info};
 use sid_encoder_core::{presets, update};
 use serde::{Deserialize, Serialize};
@@ -288,20 +286,6 @@ fn drag_out(app: AppHandle, st: S, id: u64) {
     let _ = (p, w);
 }
 
-/* 카톡 */
-#[tauri::command(async)]
-fn kakao_rooms() -> Vec<kakao::Room> { kakao::rooms() }
-#[tauri::command(async)]
-fn kakao_open() -> bool { kakao::open() }
-#[tauri::command(async)]
-fn kakao_send(st: S, id: i64, title: String, outs: Vec<u64>) -> Result<usize, String> {
-    static BUSY: Mutex<()> = Mutex::new(());
-    let Ok(_one) = BUSY.try_lock() else { return Err("보내는 중입니다".into()) };
-    let list = paths(&st, &outs);
-    if list.len() != outs.len() { return Err("보낼 파일이 옮겨졌거나 지워졌습니다".into()); }
-    if list.is_empty() { return Err("보낼 파일이 없습니다".into()); }
-    kakao::send(&kakao::Room { id, title }, &list).map(|_| list.len())
-}
 /// 자체 점검에서 화면을 찍을 때만 사용
 fn powershell(script: &str) -> std::process::Command {
     use base64::Engine as _;
@@ -413,7 +397,7 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .manage(App { update: Mutex::new(json!({ "stage": "idle" })), selftest: selftest.clone(), ..Default::default() })
-        .invoke_handler(tauri::generate_handler![init, set_setting, add_files, pick_files, remove_file, pick_dir, pick_folder, pick_audio, pick_mark, mark_image, history, estimate, start, cancel, open_out, drag_out, kakao_rooms, kakao_open, kakao_send, save_log, check_update, install_update, restart, selftest_prepare, selftest_shot, selftest_done])
+        .invoke_handler(tauri::generate_handler![init, set_setting, add_files, pick_files, remove_file, pick_dir, pick_folder, pick_audio, pick_mark, mark_image, history, estimate, start, cancel, open_out, drag_out, save_log, check_update, install_update, restart, selftest_prepare, selftest_shot, selftest_done])
         .setup(move |app| {
             let h = app.handle().clone();
             if cfg!(windows) {

@@ -34,27 +34,10 @@
     await shot('5-done');
     const log = $('#log').textContent;
     if (!log.includes('워터마크를 넣습니다') || !log.includes('소리를 제외합니다')) throw new Error('옵션이 적용되지 않음');
-    $('#kakao').click();
-    const room = (n) => [...document.querySelectorAll('#rooms label')].find((l) => l.textContent === n);
-    await until('채팅방 목록', () => room('테스트 거래처') && room('확인 거래처'), 15000);
-    result.rooms = [...document.querySelectorAll('#rooms label')].map((l) => l.textContent);
-    if (!$('#send').disabled) throw new Error('방을 고르기 전에 보내기가 켜져 있음');
-    // 테스트 거래처: 고르면 바로 전송, 확인 거래처: 확인 창이 한 번 더 뜸
-    for (const n of ['테스트 거래처', '확인 거래처']) {
-      room(n).querySelector('input').click();
-      await shot('6-rooms-' + (n === '확인 거래처' ? 'confirm' : 'direct'));
-      $('#sendMsg').textContent = '';
-      $('#send').click();
-      await until('전송 ' + n, () => $('#sendMsg').textContent.includes('보냈습니다') || $('#sendMsg').className === 'bad', 60000);
-      if ($('#sendMsg').className === 'bad') await shot('9-kakao-error');
-      if ($('#sendMsg').className === 'bad') throw new Error(n + ': ' + $('#sendMsg').textContent);
-      await wait(800);
-    }
-    $('#kkClose').click();
     $('#tabs button[data-tab=his]').click();
     await until('완료 내역', () => document.querySelectorAll('.h').length === 2, 5000);
-    await shot('7-history');
-    $('#settings').click(); await shot('8-settings');
+    await shot('6-history');
+    $('#settings').click(); await shot('7-settings');
     if (window.__errors.length) throw new Error(window.__errors.join('; '));
     if (bad.size) throw new Error('잘린 영역: ' + [...bad].join(' | '));
     result.ok = true;

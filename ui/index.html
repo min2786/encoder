@@ -36,7 +36,7 @@
     <div id="jobBody"><section id="jobFiles" class="card" aria-label="영상별 진행"></section><section class="card logcard" aria-label="작업 상황"><div id="stats"></div><div id="log" role="log" aria-label="상세 로그, 최신순" tabindex="0"></div></section></div>
   </main>
   <footer><div class="row run"><button class="white savelog">로그 저장</button></div><div class="row run"><button id="stop" class="white">인코딩 멈추기</button></div>
-    <div class="row done"><button id="again" class="white">새로 인코딩</button><button class="white savelog">로그 저장</button></div><div class="row done"><button id="openDir" class="white tall"><svg class="ic" viewBox="0 0 22 22" aria-hidden="true"><path d="M2.5 6.5A1.5 1.5 0 0 1 4 5h4.2l2 2.3H18a1.5 1.5 0 0 1 1.5 1.5V16a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 16z"/></svg>폴더 열기</button><button id="kakao" class="kakao"><img src="assets/kakaotalk.png" alt="">카톡으로 보내기</button></div></footer>
+    <div class="row done"><button id="again" class="white">새로 인코딩</button><button class="white savelog">로그 저장</button></div><div class="row done"><button id="openDir" class="green big"><svg class="ic" viewBox="0 0 22 22" aria-hidden="true"><path d="M2.5 6.5A1.5 1.5 0 0 1 4 5h4.2l2 2.3H18a1.5 1.5 0 0 1 1.5 1.5V16a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 16z"/></svg>폴더 열기</button></div></footer>
 </div>
 
 <div id="his" class="page"><main class="col"><section id="hisList" class="card" aria-label="완료 내역"></section></main></div>
@@ -47,9 +47,8 @@
     <div class="setfoot"><div id="uOpts"><label class="opt"><input id="optNotify" type="checkbox">새 버전이 나오면 알림 받기</label><label class="opt"><input id="optGpu" type="checkbox">엔비디아 그래픽카드로 빠르게 인코딩</label><label class="opt" for="optFps">이미지 묶음 프레임 속도<select id="optFps"><option>24</option><option>25</option><option>30</option><option>60</option></select></label></div><div class="row"><button id="setBack" class="white">돌아가기</button><button id="uBtn" class="green"></button></div></div></section>
 </div>
 
-<dialog id="kakaoDlg" aria-labelledby="kkTitle"><h1 id="kkTitle">보낼 채팅방을 고르세요</h1><div id="rooms" role="radiogroup" aria-label="열려 있는 채팅방"></div><div id="noRooms"><b>열려 있는 채팅방이 없습니다</b><span>카톡에서 보낼 채팅방을 열면 여기에 나타납니다.</span><button id="kakaoOpen" class="white sm">카톡 열기</button></div><p id="sendMsg" role="status"></p><div class="row"><button id="kkClose" class="white">닫기</button><button id="send" class="kakao" disabled><img src="assets/kakaotalk.png" alt=""><span>채팅방을 고르세요</span></button></div></dialog>
 <dialog id="stopDlg"><h1>인코딩을 멈출까요?</h1><p>지금 변환하던 영상은 저장되지 않습니다.</p><div class="row"><button id="stopYes" class="white">인코딩 멈추기</button><button id="stopNo" class="green">계속 인코딩</button></div></dialog>
-<dialog id="helpDlg"><h1>사용 방법</h1><ol><li>영상이나 폴더를 창에 끌어다 놓습니다.</li><li>보낼 곳에 맞는 옵션을 고르고 시작합니다.</li><li>끝나면 폴더를 열거나 카톡으로 보냅니다. 변환한 영상을 잡아 다른 창으로 끌어다 놓을 수도 있습니다.</li></ol><p>카톡으로 보내려면 카톡에서 채팅방을 먼저 열어 두세요. 원본 파일은 바뀌지 않습니다.</p><div class="row"><button id="helpClose" class="white">닫기</button></div></dialog>
+<dialog id="helpDlg"><h1>사용 방법</h1><ol><li>영상이나 폴더를 창에 끌어다 놓습니다.</li><li>보낼 곳에 맞는 옵션을 고르고 시작합니다.</li><li>끝나면 폴더를 열거나, 변환한 영상을 잡아 다른 창으로 끌어다 놓습니다.</li></ol><p>원본 파일은 바뀌지 않습니다.</p><div class="row"><button id="helpClose" class="white">닫기</button></div></dialog>
 <script src="bridge.js"></script>
 <script src="app.js"></script>
 </body>
