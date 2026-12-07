@@ -8,10 +8,8 @@ pub struct Room { pub id: i64, pub title: String }
 #[cfg(windows)]
 mod imp {
     use super::*;
-    use tauri::Manager;
     use std::{mem, ptr, thread::sleep, time::{Duration, Instant}};
     use windows_sys::Win32::Foundation::*;
-    use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
     use windows_sys::Win32::System::Threading::*;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -107,7 +105,7 @@ mod imp {
         Ok(true)
     }
 
-    /// 방법 1: 카톡의 파일 전송 단축키(Ctrl+T)로 열리는 파일 선택 창에 경로를 넣음. 창이 안 열리면 Ok(false)
+    /// 카톡의 파일 전송 단축키(Ctrl+T)로 열리는 파일 선택 창에 경로를 넣음. 창이 안 열리면 Ok(false)
     fn by_dialog(h: HWND, room: &Room, files: &[PathBuf]) -> Result<bool, String> {
         let p = pid(h);
         let before = dialogs(p);
@@ -149,57 +147,11 @@ mod imp {
         Ok(true)
     }
 
-    fn mouse(flags: u32) { let i = INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dx: 0, dy: 0, mouseData: 0, dwFlags: flags, time: 0, dwExtraInfo: 0 } } }; unsafe { SendInput(1, &i, mem::size_of::<INPUT>() as i32); } }
-    fn root_at(p: POINT) -> HWND { unsafe { GetAncestor(WindowFromPoint(p), GA_ROOT) } }
-
-    /// 방법 2: 마우스로 채팅방에 끌어다 놓는 것을 대신함
-    fn by_drag(app: &tauri::AppHandle, h: HWND, room: &Room, files: &[PathBuf]) -> Result<(), String> {
-        let win = app.get_webview_window("main").ok_or("창을 찾지 못했습니다")?;
-        let me = win.hwnd().map_err(|e| e.to_string())?.0 as HWND;
-        let fail = || "채팅방에 끌어다 놓지 못했습니다. 작업 목록에서 영상을 채팅방으로 직접 끌어다 놓아 주세요".to_string();
-        let mut home = POINT { x: 0, y: 0 };
-        unsafe { GetCursorPos(&mut home) };
-        let back = || unsafe { SetCursorPos(home.x, home.y); };
-        if !front(h) || !front(me) { return Err(fail()); }
-        // 우리 창의 빈 곳에서 마우스를 누름
-        let mut r: RECT = unsafe { mem::zeroed() };
-        unsafe { GetClientRect(me, &mut r) };
-        let mut from = POINT { x: 6, y: r.bottom - 8 };
-        unsafe { ClientToScreen(me, &mut from) };
-        if root_at(from) != me { return Err(fail()); }
-        unsafe { SetCursorPos(from.x, from.y) };
-        sleep(Duration::from_millis(80));
-        mouse(MOUSEEVENTF_LEFTDOWN);
-        let (tx, rx) = std::sync::mpsc::channel();
-        let (w2, list) = (win.clone(), files.to_vec());
-        let started = win.run_on_main_thread(move || {
-            let t2 = tx.clone();
-            let r = drag::start_drag(&w2, drag::DragItem::Files(list), drag::Image::Raw(include_bytes!("../icons/drag.png").to_vec()), move |res, _| { let _ = t2.send(matches!(res, drag::DragResult::Dropped)); }, drag::Options::default());
-            if r.is_err() { let _ = tx.send(false); }
-        });
-        sleep(Duration::from_millis(400));
-        let cancel = || { keys(&[(VK_ESCAPE, false), (VK_ESCAPE, true)]); sleep(Duration::from_millis(200)); mouse(MOUSEEVENTF_LEFTUP); };
-        if started.is_err() || !front(h) { cancel(); back(); return Err(fail()); }
-        // 채팅방 가운데로 옮김. 그 자리에 고른 방이 보일 때만 놓음
-        let mut c: RECT = unsafe { mem::zeroed() };
-        unsafe { GetWindowRect(h, &mut c) };
-        let to = POINT { x: (c.left + c.right) / 2, y: c.top + (c.bottom - c.top) * 2 / 5 };
-        for k in 1..=12 { unsafe { SetCursorPos(from.x + (to.x - from.x) * k / 12, from.y + (to.y - from.y) * k / 12) }; mouse(MOUSEEVENTF_MOVE); sleep(Duration::from_millis(30)); }
-        for k in 0..8 { unsafe { SetCursorPos(to.x + k % 2, to.y) }; mouse(MOUSEEVENTF_MOVE); sleep(Duration::from_millis(60)); }
-        if root_at(to) != h || text(h) != room.title { cancel(); back(); return Err("채팅방이 다른 창에 가려져 보내지 않았습니다".into()); }
-        mouse(MOUSEEVENTF_LEFTUP);
-        let dropped = rx.recv_timeout(Duration::from_secs(4)).unwrap_or(false);
-        back();
-        if !dropped { return Err(fail()); }
-        confirm(h, room, 3000)?;
-        Ok(())
-    }
-
-    pub fn send(app: &tauri::AppHandle, room: &Room, files: &[PathBuf]) -> Result<(), String> {
+    pub fn send(room: &Room, files: &[PathBuf]) -> Result<(), String> {
         let h = room.id as isize as HWND;
         if !rooms().iter().any(|r| r.id == room.id && r.title == room.title) { return Err("고른 채팅방이 닫혔습니다. 다시 골라 주세요".into()); }
         if by_dialog(h, room, &same_folder(files)?)? { return Ok(()); }
-        by_drag(app, h, room, files)
+        Err("카톡의 파일전송 창이 열리지 않았습니다. 작업 목록에서 영상을 채팅방으로 직접 끌어다 놓아 주세요".into())
     }
     /// 파일 선택 창은 한 폴더씩만 고를 수 있음
     fn same_folder(files: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
@@ -218,8 +170,8 @@ mod imp {
 #[cfg(not(windows))]
 mod imp {
     use super::*;
-    pub fn rooms() -> Vec<Room> { if std::env::var_os("SID_FAKE_ROOMS").is_some() { ["끌기 거래처", "다른 거래처", "테스트 거래처"].iter().enumerate().map(|(i, t)| Room { id: i as i64 + 1, title: t.to_string() }).collect() } else { vec![] } }
-    pub fn send(_: &tauri::AppHandle, _: &Room, _: &[PathBuf]) -> Result<(), String> { Ok(()) }
+    pub fn rooms() -> Vec<Room> { if std::env::var_os("SID_FAKE_ROOMS").is_some() { ["다른 거래처", "확인 거래처", "테스트 거래처"].iter().enumerate().map(|(i, t)| Room { id: i as i64 + 1, title: t.to_string() }).collect() } else { vec![] } }
+    pub fn send(_: &Room, _: &[PathBuf]) -> Result<(), String> { Ok(()) }
     pub fn open() -> bool { false }
 }
 pub use imp::{open, rooms, send};

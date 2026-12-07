@@ -64,7 +64,7 @@ jobs:
           $sent = @(Get-Content selftest\kakao.log -Encoding utf8 -ErrorAction SilentlyContinue)
           "가짜 카톡이 받은 것:"; $sent
           Get-Content selftest\result.json -Encoding utf8
-          if ($sent.Count -ne 2 -or -not $sent[0].StartsWith('테스트 거래처=') -or -not $sent[1].StartsWith('끌기 거래처=') -or $sent[0].Split('|').Count -ne 2 -or $sent[1].Split('|').Count -ne 2) { throw '카톡 전송 점검 실패' }
+          if ($sent.Count -ne 2 -or -not $sent[0].StartsWith('테스트 거래처=') -or -not $sent[1].StartsWith('확인 거래처=') -or $sent[0].Split('|').Count -ne 2 -or $sent[1].Split('|').Count -ne 2) { throw '카톡 전송 점검 실패' }
           if (-not $r.ok -or $r.outputs -ne 2 -or $r.version -ne $env:VERSION) { throw '자체 점검 실패' }
       - uses: actions/upload-artifact@v4
         if: always()

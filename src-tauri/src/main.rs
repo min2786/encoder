@@ -294,13 +294,13 @@ fn kakao_rooms() -> Vec<kakao::Room> { kakao::rooms() }
 #[tauri::command(async)]
 fn kakao_open() -> bool { kakao::open() }
 #[tauri::command(async)]
-fn kakao_send(app: AppHandle, st: S, id: i64, title: String, outs: Vec<u64>) -> Result<usize, String> {
+fn kakao_send(st: S, id: i64, title: String, outs: Vec<u64>) -> Result<usize, String> {
     static BUSY: Mutex<()> = Mutex::new(());
     let Ok(_one) = BUSY.try_lock() else { return Err("보내는 중입니다".into()) };
     let list = paths(&st, &outs);
     if list.len() != outs.len() { return Err("보낼 파일이 옮겨졌거나 지워졌습니다".into()); }
     if list.is_empty() { return Err("보낼 파일이 없습니다".into()); }
-    kakao::send(&app, &kakao::Room { id, title }, &list).map(|_| list.len())
+    kakao::send(&kakao::Room { id, title }, &list).map(|_| list.len())
 }
 /// 자체 점검에서 화면을 찍을 때만 사용
 fn powershell(script: &str) -> std::process::Command {
