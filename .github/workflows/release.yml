@@ -2,7 +2,7 @@ name: 설치 파일 배포
 on:
   push:
     branches: [main]
-    paths-ignore: ['**.md']
+    paths-ignore: ['**.md', '.github/workflows/update-test.yml']
   workflow_dispatch:
 permissions:
   contents: write
@@ -71,7 +71,11 @@ jobs:
         shell: pwsh
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
-          Start-Sleep 20
+          foreach ($i in 1..30) { # 새 버전이 내려받기 주소에 반영될 때까지 기다림
+            if ((curl.exe -sL "https://github.com/$env:GITHUB_REPOSITORY/releases/latest/download/latest.yml") -match "version: $env:VERSION") { break }
+            Start-Sleep 15
+          }
+          Start-Sleep 30
           gh release download $env:LAST -p SID-Encoder-Setup.exe -D prev
           Start-Process -Wait prev\SID-Encoder-Setup.exe -ArgumentList '/S'
           $exe = "$env:LOCALAPPDATA\SID Encoder\sid-encoder.exe"
