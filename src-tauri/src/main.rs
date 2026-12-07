@@ -300,11 +300,7 @@ fn kakao_send(app: AppHandle, st: S, id: i64, title: String, outs: Vec<u64>) -> 
     let list = paths(&st, &outs);
     if list.len() != outs.len() { return Err("보낼 파일이 옮겨졌거나 지워졌습니다".into()); }
     if list.is_empty() { return Err("보낼 파일이 없습니다".into()); }
-    #[cfg(windows)]
-    let owner = app.get_webview_window("main").and_then(|w| w.hwnd().ok()).map_or(0, |h| h.0 as isize);
-    #[cfg(not(windows))]
-    let owner = { let _ = app; 0 };
-    kakao::send(owner, &kakao::Room { id, title }, &list).map(|_| list.len())
+    kakao::send(&app, &kakao::Room { id, title }, &list).map(|_| list.len())
 }
 /// 자체 점검에서 화면을 찍을 때만 사용
 fn powershell(script: &str) -> std::process::Command {

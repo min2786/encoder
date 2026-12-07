@@ -35,15 +35,20 @@
     const log = $('#log').textContent;
     if (!log.includes('워터마크를 넣습니다') || !log.includes('소리를 제외합니다')) throw new Error('옵션이 적용되지 않음');
     $('#kakao').click();
-    const room = () => [...document.querySelectorAll('#rooms label')].find((l) => l.textContent === '테스트 거래처');
-    await until('채팅방 목록', room, 15000);
+    const room = (n) => [...document.querySelectorAll('#rooms label')].find((l) => l.textContent === n);
+    await until('채팅방 목록', () => room('테스트 거래처') && room('끌기 거래처'), 15000);
     result.rooms = [...document.querySelectorAll('#rooms label')].map((l) => l.textContent);
     if (!$('#send').disabled) throw new Error('방을 고르기 전에 보내기가 켜져 있음');
-    room().querySelector('input').click();
-    await shot('6-rooms');
-    $('#send').click();
-    await until('전송', () => $('#sendMsg').textContent.includes('보냈습니다') || $('#sendMsg').className === 'bad', 40000);
-    if ($('#sendMsg').className === 'bad') throw new Error($('#sendMsg').textContent);
+    // 테스트 거래처: 파일 선택 창 방식, 끌기 거래처: 끌어다 놓기 방식
+    for (const n of ['테스트 거래처', '끌기 거래처']) {
+      room(n).querySelector('input').click();
+      await shot('6-rooms-' + (n === '끌기 거래처' ? 'drag' : 'dialog'));
+      $('#sendMsg').textContent = '';
+      $('#send').click();
+      await until('전송 ' + n, () => $('#sendMsg').textContent.includes('보냈습니다') || $('#sendMsg').className === 'bad', 60000);
+      if ($('#sendMsg').className === 'bad') throw new Error(n + ': ' + $('#sendMsg').textContent);
+      await wait(800);
+    }
     $('#kkClose').click();
     $('#tabs button[data-tab=his]').click();
     await until('완료 내역', () => document.querySelectorAll('.h').length === 2, 5000);
