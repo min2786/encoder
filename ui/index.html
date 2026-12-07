@@ -6,79 +6,50 @@
 <link rel="stylesheet" href="fonts/fonts.css">
 <link rel="stylesheet" href="style.css">
 </head>
-<body data-stage="ready" data-view="main">
-<header>
-  <div class="brand"><img src="assets/sid-logo.png" alt="SID"><span>Encoder</span></div>
-  <nav>
-    <button id="newver" class="link" hidden><span class="pill"></span></button>
-    <button id="settings" class="link">설정</button>
-    <button id="back" class="link">인코딩으로 돌아가기</button>
-  </nav>
+<body data-tab="enc" data-view="main" data-job="" class="empty">
+<header data-tauri-drag-region>
+  <div class="brand" data-tauri-drag-region><img src="assets/sid-logo.png" alt="SID"><span>Encoder</span></div>
+  <nav><button id="newver" class="link" hidden><span class="pill"></span></button><button id="settings" class="link"><svg class="ic" viewBox="0 0 22 22" aria-hidden="true"><path d="M11 7.8a3.2 3.2 0 1 0 0 6.4a3.2 3.2 0 1 0 0-6.4zM11 2v2.4M11 17.6V20M2 11h2.4M17.6 11H20M4.6 4.6l1.7 1.7M15.7 15.7l1.7 1.7M17.4 4.6l-1.7 1.7M6.3 15.7l-1.7 1.7"/></svg>설정</button><button id="help" class="link icon" aria-label="도움말"><svg class="ic" viewBox="0 0 22 22" aria-hidden="true"><path d="M11 2.5a8.5 8.5 0 1 0 0 17a8.5 8.5 0 1 0 0-17zM8.7 8.6a2.4 2.4 0 1 1 3.4 2.4c-.8.4-1.1.9-1.1 1.7M11 15.6h.01"/></svg></button><i class="sep"></i><button class="win" data-win="minimize" aria-label="최소화"><svg class="ic" viewBox="0 0 22 22" aria-hidden="true"><path d="M5 11h12"/></svg></button><button class="win" data-win="toggleMaximize" aria-label="최대화"><svg class="ic" viewBox="0 0 22 22" aria-hidden="true"><path d="M5.500 5.500h11v11h-11z"/></svg></button><button class="win close" data-win="close" aria-label="닫기"><svg class="ic" viewBox="0 0 22 22" aria-hidden="true"><path d="M5.500 5.500l11 11M16.500 5.500l-11 11"/></svg></button></nav>
 </header>
+<div id="tabs" role="tablist" aria-label="화면"><button role="tab" data-tab="enc"><svg class="ic" viewBox="0 0 22 22" aria-hidden="true"><path d="M6 3.5l12 7.5-12 7.5z"/></svg>인코딩</button><button role="tab" data-tab="job"><svg class="ic" viewBox="0 0 22 22" aria-hidden="true"><path d="M8 5h11M8 11h11M8 17h11M3 5h.01M3 11h.01M3 17h.01"/></svg>작업 목록</button><button role="tab" data-tab="his"><svg class="ic" viewBox="0 0 22 22" aria-hidden="true"><path d="M3.2 8.5A8.2 8.2 0 1 1 3 12.5M3 4v4.5h4.5M11 6.5V11l3 2"/></svg>완료 내역</button></div>
 
-<main id="main">
-  <section class="left" aria-label="영상">
-    <div id="hero" class="hero">
-      <img id="heroBase" alt=""><img id="heroTop" alt=""><div id="wipe" aria-hidden="true"></div>
-      <button id="drop" class="drop"><b>영상이나 폴더를 끌어다 놓으세요</b><span>눌러서 파일을 고를 수도 있습니다</span></button>
-    </div>
-    <div class="caption"><span id="heroName"></span><span id="heroInfo"></span></div>
-    <div id="strip" class="strip"></div>
-    <div class="bottom">
-      <div class="folder only-ready"><label for="dir">저장 폴더</label>
-        <select id="dir"><option value="same">원본과 같은 폴더</option><option value="custom" hidden></option></select>
-        <button id="pickDir" class="quiet">폴더 선택</button></div>
-      <p id="leftNote" class="note"></p>
-    </div>
-  </section>
+<div id="enc" class="page">
+  <main>
+    <section class="left" aria-label="영상">
+      <div id="drop"><svg aria-hidden="true" width="118" height="84" viewBox="0 0 118 84" fill="none"><g stroke="#596169" stroke-width="2.6" stroke-linejoin="round"><path d="M4 30v42a6 6 0 0 0 6 6h60a6 6 0 0 0 6-6V30z" fill="#FFF"/><path d="M4 30L3 22a5 5 0 0 1 4-5.6L70 4.2a5 5 0 0 1 5.8 4L77 16z" fill="#EEF1F4"/><path d="M20 14l8 11M38 10.500l8 11M56 7l8 11" stroke-linecap="round"/></g><path d="M33 44v20l17-10z" fill="#596169"/><rect x="62" y="34" width="44" height="38" rx="6" fill="#FFF" stroke="#AEB5BD" stroke-width="2.4"/><circle cx="75" cy="46" r="4" fill="#C4CAD1"/><path d="M67 66l11-12 8 8 6-6 10 10z" fill="#C4CAD1"/><circle cx="100" cy="68" r="14" fill="#4B9500" stroke="#FAFBFC" stroke-width="3"/><path d="M100 61.500v13M93.500 68h13" stroke="#FFF" stroke-width="2.6" stroke-linecap="round"/></svg><h1>영상이나 폴더를 끌어다 놓으세요</h1><p>또는 아래 버튼으로 선택하세요.</p><div class="row"><button id="addFile" class="round green"><svg class="ic" viewBox="0 0 22 22" aria-hidden="true"><path d="M6 2.5h6.5L17 7v11a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 5 18V3.5M12.5 2.5V7H17M8 11.5h6M8 15h6"/></svg>파일 추가</button><button id="addDir" class="round"><svg class="ic" viewBox="0 0 22 22" aria-hidden="true"><path d="M2.5 6.5A1.5 1.5 0 0 1 4 5h4.2l2 2.3H18a1.5 1.5 0 0 1 1.5 1.5V16a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 16z"/></svg>폴더 추가</button></div></div>
+      <div id="loaded"><div id="hero"><div id="frame"><img id="heroImg" alt=""><img id="wmImg" alt="" hidden></div></div><div class="caption"><b id="heroName"></b><span id="heroInfo"></span></div><div id="strip"></div></div>
+      <p id="msg" role="status"></p>
+    </section>
+    <section class="card opts" aria-label="인코딩 옵션">
+      <div id="optMain"><div class="cardhead"><svg class="ic" viewBox="0 0 22 22" aria-hidden="true"><path d="M3 6h8M15 6h4M13 4v4M3 11h3M10 11h9M8 9v4M3 16h9M16 16h3M14 14v4"/></svg><h2>인코딩 옵션</h2></div><div id="presets" role="radiogroup" aria-label="용도"></div><div class="extra"><div class="seg" data-key="mode"><span>카톡</span><div role="radiogroup" aria-label="카톡"><button type="button" role="radio" data-v="quality">화질 우선</button><button type="button" role="radio" data-v="speed">속도 우선</button></div></div><div class="seg" data-key="audio"><span>소리</span><div role="radiogroup" aria-label="소리"><button type="button" role="radio" data-v="keep">포함</button><button type="button" role="radio" data-v="none">제외</button><button type="button" role="radio" data-v="add">파일 첨부</button></div></div><div class="seg" data-key="wm"><span>워터마크</span><div role="radiogroup" aria-label="워터마크"><button type="button" role="radio" data-v="none">없음</button><button type="button" role="radio" data-v="logo">SID 로고</button><button type="button" role="radio" data-v="file">이미지</button></div></div></div></div>
+      <div id="optWm" hidden><div class="cardhead"><button type="button" class="back" aria-label="인코딩 옵션으로 돌아가기"><svg class="ic" viewBox="0 0 22 22" aria-hidden="true"><path d="M13 4.5L6.500 11l6.500 6.500"/></svg></button><h2>워터마크</h2></div><div class="subbody"><div><h3>이미지</h3><div class="filebox"><img id="wmThumb" alt=""><span id="wmName"></span><button id="wmPick" class="white sm">고르기</button></div></div><div class="seg" data-key="spot"><span>위치</span><div role="radiogroup" aria-label="위치"><button type="button" role="radio" data-v="tl">좌상</button><button type="button" role="radio" data-v="tr">우상</button><button type="button" role="radio" data-v="c">가운데</button><button type="button" role="radio" data-v="bl">좌하</button><button type="button" role="radio" data-v="br">우하</button></div></div><label class="range"><span>크기</span><input id="size" type="range" min="5" max="40"><output></output></label><label class="range"><span>진하기</span><input id="op" type="range" min="10" max="100"><output></output></label><p class="err" id="wmErr"></p></div><button class="white back2">적용</button></div>
+      <div id="optAudio" hidden><div class="cardhead"><button type="button" class="back" aria-label="인코딩 옵션으로 돌아가기"><svg class="ic" viewBox="0 0 22 22" aria-hidden="true"><path d="M13 4.5L6.500 11l6.500 6.500"/></svg></button><h2>소리 첨부</h2></div><div class="subbody"><div><h3>소리 파일</h3><div class="filebox"><span id="auName"></span><button id="auPick" class="white sm">고르기</button></div></div><div class="seg" data-key="mix"><span>원본 소리</span><div role="radiogroup" aria-label="원본 소리"><button type="button" role="radio" data-v="replace">빼기</button><button type="button" role="radio" data-v="mix">함께 넣기</button></div></div><label class="range"><span>음량</span><input id="vol" type="range" min="0" max="100"><output></output></label><p class="dim">영상이 끝나면 소리도 함께 끝납니다.</p><p class="err" id="auErr"></p></div><button class="white back2">적용</button></div>
+    </section>
+  </main>
+  <footer><label for="dir">저장 폴더</label><select id="dir"><option value="same">원본과 같은 폴더</option><option value="custom" hidden></option></select><button id="pickDir" class="white"><svg class="ic" viewBox="0 0 22 22" aria-hidden="true"><path d="M2.5 6.5A1.5 1.5 0 0 1 4 5h4.2l2 2.3H18a1.5 1.5 0 0 1 1.5 1.5V16a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 16z"/></svg>폴더 선택</button><button id="start" class="green big" disabled><svg class="ic" viewBox="0 0 22 22" aria-hidden="true"><path d="M6 3.5l12 7.5-12 7.5z"/></svg><span>인코딩 시작</span></button></footer>
+</div>
 
-  <section class="panel only-ready" aria-label="용도">
-    <div id="presets" role="radiogroup" aria-label="용도"></div>
-    <div class="foot">
-      <p id="msg" class="msg" role="status"></p>
-      <div class="total"><span id="before"></span><b id="after"></b></div>
-      <button id="start" class="primary" disabled>인코딩 시작</button>
-    </div>
-  </section>
+<div id="job" class="page">
+  <main class="col">
+    <section id="noJob" class="card center"><h1>진행 중인 작업이 없습니다</h1><p>인코딩 탭에서 영상을 추가하고 시작하세요.</p></section>
+    <section id="total" class="card" aria-label="전체 진행"><div class="totalrow"><div><h1 id="jobTitle"></h1><p id="jobSub"></p></div><div class="pct"><span id="remain"></span><b><span id="pct">0</span><small>%</small></b></div></div><div class="pbar" role="progressbar" aria-label="전체 진행률" aria-valuemin="0" aria-valuemax="100"><i></i></div></section>
+    <div id="jobBody"><section id="jobFiles" class="card" aria-label="영상별 진행"></section><section class="card logcard" aria-label="작업 상황"><div id="stats"></div><div id="log" role="log" aria-label="상세 로그, 최신순" tabindex="0"></div></section></div>
+  </main>
+  <footer><div class="row run"><button class="white savelog">로그 저장</button></div><div class="row run"><button id="stop" class="white">인코딩 멈추기</button></div>
+    <div class="row done"><button id="again" class="white">새로 인코딩</button><button class="white savelog">로그 저장</button></div><div class="row done"><button id="openDir" class="white tall"><svg class="ic" viewBox="0 0 22 22" aria-hidden="true"><path d="M2.5 6.5A1.5 1.5 0 0 1 4 5h4.2l2 2.3H18a1.5 1.5 0 0 1 1.5 1.5V16a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 16z"/></svg>폴더 열기</button><button id="kakao" class="kakao"><img src="assets/kakaotalk.png" alt="">카톡으로 보내기</button></div></footer>
+</div>
 
-  <section class="panel only-log" aria-label="작업 상황">
-    <div class="loghead"><h1 id="logTitle"></h1><span id="big" aria-live="off"></span></div>
-    <div class="pbar" role="progressbar" aria-label="전체 진행률" aria-valuemin="0" aria-valuemax="100"><i></i></div>
-    <div id="stats" class="stats"></div>
-    <div id="log" role="log" aria-label="상세 로그, 최신순" tabindex="0"></div>
-    <div id="runBtns" class="row"><button class="quiet savelog">로그 저장</button><button id="stop" class="quiet">인코딩 멈추기</button></div>
-    <div id="askBtns" hidden><p>멈추면 지금 영상은 저장되지 않습니다.</p><div class="row"><button id="keep" class="quiet">계속 인코딩</button><button id="stopYes" class="quiet">인코딩 멈추기</button></div></div>
-    <div id="doneBtns"><div class="row"><button class="quiet savelog">로그 저장</button><button class="quiet again">새로 인코딩</button></div>
-      <div class="row last"><button id="openDir" class="primary openDir">폴더 열기</button><button id="kakao" class="primary kakao"><img src="assets/kakaotalk.png" alt="">카톡으로 보내기</button></div></div>
-  </section>
+<div id="his" class="page"><main class="col"><section id="hisList" class="card" aria-label="완료 내역"></section></main></div>
 
-  <section class="panel only-sent" aria-label="카톡으로 보내기">
-    <h1>보낼 채팅방을 고르세요</h1>
-    <div id="rooms" role="radiogroup" aria-label="열려 있는 채팅방"></div>
-    <div id="noRooms"><b>열려 있는 채팅방이 없습니다</b><span>카톡에서 보낼 채팅방을 열면 여기에 나타납니다.</span><button id="kakaoOpen" class="quiet">카톡 열기</button></div>
-    <p id="sendMsg" role="status"></p>
-    <div class="row"><button id="showLog" class="quiet">돌아가기</button><button class="quiet openDir">폴더 열기</button></div>
-    <button id="send" class="primary kakao" disabled><img src="assets/kakaotalk.png" alt=""><span>채팅방을 고르세요</span></button>
-  </section>
-</main>
-
-<main id="update">
+<div id="set" class="page">
   <div class="mark" aria-hidden="true"><img src="assets/sid-mark.png" class="off" alt=""><img src="assets/sid-mark.png" id="grow" alt=""></div>
-  <section class="panel show" aria-label="설정과 업데이트">
-    <div id="uBig" class="ubig"></div><div id="uLabel" class="ulabel"></div>
-    <h1 id="uTitle"></h1><p id="uDesc"></p>
-    <div id="uNotes" class="card" hidden><h2>바뀐 점</h2><ul></ul></div>
-    <div id="uBar" hidden><div class="bar"><i></i></div><ol id="uSteps" class="card"></ol></div>
-    <div class="foot">
-      <div id="uOpts">
-        <label class="opt"><input id="optNotify" type="checkbox">새 버전이 나오면 알림 받기</label>
-        <label class="opt"><input id="optGpu" type="checkbox">엔비디아 그래픽카드로 빠르게 인코딩</label>
-        <label class="opt" for="optFps">이미지 묶음 프레임 속도<select id="optFps"><option>24</option><option>25</option><option>30</option><option>60</option></select></label>
-      </div>
-      <button id="uBtn" class="primary"></button>
-    </div>
-  </section>
-</main>
+  <section class="card setcard" aria-label="설정과 업데이트"><div id="uBig"></div><div id="uLabel"></div><h1 id="uTitle"></h1><p id="uDesc"></p><div id="uNotes" hidden><h3>바뀐 점</h3><ul></ul></div><div id="uBar" hidden><div class="pbar"><i></i></div><ol id="uSteps"></ol></div>
+    <div class="setfoot"><div id="uOpts"><label class="opt"><input id="optNotify" type="checkbox">새 버전이 나오면 알림 받기</label><label class="opt"><input id="optGpu" type="checkbox">엔비디아 그래픽카드로 빠르게 인코딩</label><label class="opt" for="optFps">이미지 묶음 프레임 속도<select id="optFps"><option>24</option><option>25</option><option>30</option><option>60</option></select></label></div><div class="row"><button id="setBack" class="white">돌아가기</button><button id="uBtn" class="green"></button></div></div></section>
+</div>
+
+<dialog id="kakaoDlg" aria-labelledby="kkTitle"><h1 id="kkTitle">보낼 채팅방을 고르세요</h1><div id="rooms" role="radiogroup" aria-label="열려 있는 채팅방"></div><div id="noRooms"><b>열려 있는 채팅방이 없습니다</b><span>카톡에서 보낼 채팅방을 열면 여기에 나타납니다.</span><button id="kakaoOpen" class="white sm">카톡 열기</button></div><p id="sendMsg" role="status"></p><div class="row"><button id="kkClose" class="white">닫기</button><button id="send" class="kakao" disabled><img src="assets/kakaotalk.png" alt=""><span>채팅방을 고르세요</span></button></div></dialog>
+<dialog id="stopDlg"><h1>인코딩을 멈출까요?</h1><p>지금 변환하던 영상은 저장되지 않습니다.</p><div class="row"><button id="stopYes" class="white">인코딩 멈추기</button><button id="stopNo" class="green">계속 인코딩</button></div></dialog>
+<dialog id="helpDlg"><h1>사용 방법</h1><ol><li>영상이나 폴더를 창에 끌어다 놓습니다.</li><li>보낼 곳에 맞는 옵션을 고르고 시작합니다.</li><li>끝나면 폴더를 열거나 카톡으로 보냅니다. 변환한 영상을 잡아 다른 창으로 끌어다 놓을 수도 있습니다.</li></ol><p>카톡으로 보내려면 카톡에서 채팅방을 먼저 열어 두세요. 원본 파일은 바뀌지 않습니다.</p><div class="row"><button id="helpClose" class="white">닫기</button></div></dialog>
 <script src="bridge.js"></script>
 <script src="app.js"></script>
 </body>

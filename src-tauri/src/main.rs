@@ -16,19 +16,60 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_notification::NotificationExt;
 
 #[derive(Clone, Serialize, Deserialize)]
-#[serde(default)]
-struct Settings { preset: String, mode: String, dir: String, #[serde(rename = "useDir")] use_dir: bool, notify: bool, fps: u32, gpu: bool }
+#[serde(default, rename_all = "camelCase")]
+struct Settings {
+    preset: String, mode: String, dir: String, use_dir: bool, notify: bool, fps: u32, gpu: bool,
+    audio: String, audio_file: String, mix: String, vol: u32,
+    wm: String, wm_file: String, spot: String, size: u32, op: u32,
+}
 impl Default for Settings {
-    fn default() -> Self { Settings { preset: "kakao".into(), mode: "quality".into(), dir: String::new(), use_dir: false, notify: true, fps: 30, gpu: false } }
+    fn default() -> Self {
+        Settings {
+            preset: "kakao".into(), mode: "quality".into(), dir: String::new(), use_dir: false, notify: true, fps: 30, gpu: false,
+            audio: "keep".into(), audio_file: String::new(), mix: "replace".into(), vol: 80,
+            wm: "none".into(), wm_file: String::new(), spot: "br".into(), size: 18, op: 80,
+        }
+    }
 }
 impl Settings {
     fn fix(mut self) -> Self {
-        if !presets::PRESETS.contains(&self.preset.as_str()) { self.preset = "kakao".into(); }
-        if self.mode != "speed" { self.mode = "quality".into(); }
+        let one = |v: &mut String, l: &[&str]| if !l.contains(&v.as_str()) { *v = l[0].into(); };
+        one(&mut self.preset, presets::PRESETS);
+        one(&mut self.mode, &["quality", "speed"]);
+        one(&mut self.audio, &["keep", "none", "add"]);
+        one(&mut self.mix, &["replace", "mix"]);
+        one(&mut self.wm, &["none", "logo", "file"]);
+        one(&mut self.spot, &["br", "tl", "tr", "c", "bl"]);
         if ![24, 25, 30, 60].contains(&self.fps) { self.fps = 30; }
+        self.vol = self.vol.min(100);
+        self.size = self.size.clamp(5, 40);
+        self.op = self.op.clamp(10, 100);
         self
     }
+    /// 소리·워터마크 설정을 엔진 옵션으로
+    fn extra(&self) -> Result<engine::Extra, String> {
+        let mut x = engine::Extra { no_audio: self.audio == "none", ..Default::default() };
+        if self.audio == "add" {
+            let path = PathBuf::from(&self.audio_file);
+            if !path.is_file() { return Err("첨부할 소리 파일을 골라 주세요".into()); }
+            x.audio = Some(engine::AddAudio { path, mix: self.mix == "mix", volume: self.vol as f64 / 100.0 });
+        }
+        if self.wm != "none" {
+            let path = if self.wm == "logo" {
+                let p = std::env::temp_dir().join("sid-encoder-logo.png");
+                std::fs::write(&p, include_bytes!("../../ui/assets/sid-logo.png")).map_err(|e| e.to_string())?;
+                p
+            } else { PathBuf::from(&self.wm_file) };
+            if !path.is_file() { return Err("워터마크로 쓸 이미지를 골라 주세요".into()); }
+            x.mark = Some(engine::Mark { path, spot: self.spot.clone(), size: self.size, opacity: self.op as f64 / 100.0 });
+        }
+        Ok(x)
+    }
 }
+
+/// 완료 내역 한 줄
+#[derive(Clone, Serialize, Deserialize)]
+struct Hist { id: u64, path: PathBuf, name: String, preset: String, size: u64, time: u64, thumb: String }
 
 #[derive(Default)]
 struct App {
@@ -36,7 +77,7 @@ struct App {
     files: Mutex<BTreeMap<u64, Info>>,
     next: Mutex<u64>,
     job: Mutex<Option<Arc<AtomicBool>>>,
-    outputs: Mutex<Vec<PathBuf>>,
+    history: Mutex<Vec<Hist>>,
     update: Mutex<Value>,
     release: Mutex<Option<update::Release>>,
     installer: Mutex<Option<PathBuf>>,
@@ -50,6 +91,14 @@ fn save_settings(app: &AppHandle, s: &Settings) {
     if let Some(f) = settings_file(app) {
         let _ = f.parent().map(std::fs::create_dir_all);
         let _ = std::fs::write(f, serde_json::to_string(s).unwrap_or_default());
+    }
+}
+fn history_file(app: &AppHandle) -> Option<PathBuf> { settings_file(app).map(|f| f.with_file_name("history.json")) }
+fn save_history(app: &AppHandle, h: &[Hist]) {
+    if app.state::<App>().selftest.is_some() { return; }
+    if let Some(f) = history_file(app) {
+        let _ = f.parent().map(std::fs::create_dir_all);
+        let _ = std::fs::write(f, serde_json::to_string(h).unwrap_or_default());
     }
 }
 fn notify(app: &AppHandle, title: &str, body: &str) { let _ = app.notification().builder().title(title).body(body).show(); }
@@ -79,7 +128,7 @@ fn add(st: &App, paths: &[PathBuf]) -> Value {
             files.insert(*n, i.clone());
             *n
         };
-        added.push(json!({ "id": id, "name": i.name, "size": i.size, "duration": i.duration, "audio": i.audio.is_some(), "thumb": engine::thumbnail(&i) }));
+        added.push(json!({ "id": id, "name": i.name, "size": i.size, "duration": i.duration, "audio": i.audio.is_some(), "w": i.w, "h": i.h, "thumb": engine::thumbnail(&i, 960) }));
     }
     json!({ "added": added, "errors": errors })
 }
@@ -90,6 +139,33 @@ fn pick_files(app: AppHandle, st: S) -> Value {
     let picked = app.dialog().file().add_filter("영상·이미지", &engine::all_ext()).blocking_pick_files().unwrap_or_default();
     add(&st, &picked.into_iter().filter_map(|f| f.into_path().ok()).collect::<Vec<_>>())
 }
+#[tauri::command(async)]
+fn pick_folder(app: AppHandle, st: S) -> Value {
+    let d = app.dialog().file().blocking_pick_folder().and_then(|f| f.into_path().ok());
+    add(&st, &d.into_iter().collect::<Vec<_>>())
+}
+fn edit(app: &AppHandle, st: &App, f: impl FnOnce(&mut Settings)) -> Settings {
+    let mut g = st.settings.lock().unwrap();
+    f(&mut g);
+    save_settings(app, &g);
+    g.clone()
+}
+#[tauri::command(async)]
+fn pick_audio(app: AppHandle, st: S) -> Result<Settings, String> {
+    match app.dialog().file().add_filter("소리", &["mp3", "wav", "m4a", "aac", "flac", "ogg", "wma"]).blocking_pick_file().and_then(|f| f.into_path().ok()) {
+        Some(p) => { engine::probe_audio(&p).map_err(|e| e.friendly())?; Ok(edit(&app, &st, |s| s.audio_file = p.display().to_string())) }
+        None => Ok(st.settings.lock().unwrap().clone()),
+    }
+}
+#[tauri::command(async)]
+fn pick_mark(app: AppHandle, st: S) -> Result<Settings, String> {
+    match app.dialog().file().add_filter("이미지", &["png", "jpg", "jpeg", "webp", "bmp"]).blocking_pick_file().and_then(|f| f.into_path().ok()) {
+        Some(p) => { if engine::picture(&p, 64, true).is_empty() { return Err("읽을 수 없는 이미지입니다".into()); } Ok(edit(&app, &st, |s| s.wm_file = p.display().to_string())) }
+        None => Ok(st.settings.lock().unwrap().clone()),
+    }
+}
+#[tauri::command(async)]
+fn mark_image(st: S) -> String { let f = st.settings.lock().unwrap().wm_file.clone(); if f.is_empty() { f } else { engine::picture(Path::new(&f), 600, true) } }
 #[tauri::command]
 fn remove_file(st: S, id: u64) { if st.job.lock().unwrap().is_none() { st.files.lock().unwrap().remove(&id); } }
 #[tauri::command(async)]
@@ -105,22 +181,23 @@ fn pick_dir(app: AppHandle, st: S) -> Settings {
 #[tauri::command]
 fn estimate(st: S, ids: Vec<u64>) -> Value {
     let files = st.files.lock().unwrap();
-    let sum = |p: &str, speed: bool| ids.iter().filter_map(|i| files.get(i)).map(|i| presets::estimate(p, speed, i)).sum::<u64>();
+    let force = st.settings.lock().unwrap().wm != "none";
+    let sum = |p: &str, speed: bool| ids.iter().filter_map(|i| files.get(i)).map(|i| presets::estimate(p, speed, i, force)).sum::<u64>();
     json!({ "kakao": { "quality": sum("kakao", false), "speed": sum("kakao", true) }, "mail": sum("mail", false), "global": sum("global", false), "std": sum("std", false), "master": sum("master", false) })
 }
 
 #[tauri::command]
-fn start(app: AppHandle, st: S, ids: Vec<u64>, preset: String, mode: String) {
+fn start(app: AppHandle, st: S, ids: Vec<u64>) -> Result<(), String> {
+    let set = st.settings.lock().unwrap().clone();
+    let extra = set.extra()?;
     let list: Vec<(u64, Info)> = { let f = st.files.lock().unwrap(); ids.iter().filter_map(|i| Some((*i, f.get(i)?.clone()))).collect() };
     let mut job = st.job.lock().unwrap();
-    if job.is_some() || list.is_empty() || !presets::PRESETS.contains(&preset.as_str()) { return; }
+    if job.is_some() || list.is_empty() { return Err("지금은 시작할 수 없습니다".into()); }
     let cancel = Arc::new(AtomicBool::new(false));
     *job = Some(cancel.clone());
-    st.outputs.lock().unwrap().clear();
-    let set = st.settings.lock().unwrap().clone();
     std::thread::spawn(move || {
         keep_awake();
-        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&app, &list, &preset, mode == "speed", &set, &cancel)));
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&app, &list, &set, &extra, &cancel)));
         *app.state::<App>().job.lock().unwrap() = None;
         let last = r.unwrap_or_else(|_| json!({ "type": "cancelled" }));
         if let Some(w) = app.get_webview_window("main") {
@@ -129,9 +206,12 @@ fn start(app: AppHandle, st: S, ids: Vec<u64>, preset: String, mode: String) {
         }
         let _ = app.emit("encode", last);
     });
+    Ok(())
 }
 
-fn work(app: &AppHandle, list: &[(u64, Info)], preset: &str, speed: bool, set: &Settings, cancel: &AtomicBool) -> Value {
+fn work(app: &AppHandle, list: &[(u64, Info)], set: &Settings, extra: &engine::Extra, cancel: &AtomicBool) -> Value {
+    let speed = set.mode == "speed";
+    let label = match (set.preset.as_str(), speed) { ("kakao", false) => "카톡 화질 우선", ("kakao", _) => "카톡 속도 우선", ("mail", _) => "메일", ("global", _) => "해외 전송용", ("std", _) => "표준", _ => "납품용" };
     let t0 = Instant::now();
     let emit = |v: Value| { let _ = app.emit("encode", v); };
     let log = |tag: &str, text: &str| emit(json!({ "type": "log", "tag": tag, "text": text }));
@@ -142,7 +222,7 @@ fn work(app: &AppHandle, list: &[(u64, Info)], preset: &str, speed: bool, set: &
     let win = app.get_webview_window("main");
     for (id, info) in list {
         emit(json!({ "type": "file", "id": id }));
-        let opt = engine::Opt { preset, speed, dir, gpu: set.gpu, limit: None };
+        let opt = engine::Opt { preset: &set.preset, speed, dir, gpu: set.gpu, limit: None, extra };
         let r = engine::encode(info, &opt, cancel, &log, &|p| {
             let overall = (before + weight(info) * p.p) / all;
             if let Some(w) = &win { let _ = w.set_progress_bar(ProgressBarState { status: Some(ProgressBarStatus::Normal), progress: Some((overall * 100.0) as u64) }); }
@@ -153,9 +233,15 @@ fn work(app: &AppHandle, list: &[(u64, Info)], preset: &str, speed: bool, set: &
                 ok += 1;
                 total += d.size;
                 let st = app.state::<App>();
-                let mut outs = st.outputs.lock().unwrap();
-                emit(json!({ "type": "fileDone", "id": id, "name": d.out.file_name().unwrap_or_default().to_string_lossy(), "size": d.size, "out": outs.len() }));
-                outs.push(d.out);
+                let thumb = engine::thumbnail(info, 160);
+                let name = d.out.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_millis() as u64);
+                let mut h = st.history.lock().unwrap();
+                let id_out = h.iter().map(|x| x.id).max().unwrap_or(0) + 1;
+                h.insert(0, Hist { id: id_out, path: d.out, name: name.clone(), preset: label.into(), size: d.size, time, thumb });
+                h.truncate(100);
+                save_history(app, &h);
+                emit(json!({ "type": "fileDone", "id": id, "name": name, "size": d.size, "out": id_out }));
             }
             Err(engine::Error::Cancelled) => return json!({ "type": "cancelled" }),
             Err(e) => {
@@ -177,12 +263,19 @@ fn keep_awake() {
 #[tauri::command]
 fn cancel(st: S) { if let Some(c) = &*st.job.lock().unwrap() { c.store(true, Ordering::Relaxed); } }
 
-fn existing(st: &App) -> Vec<PathBuf> { st.outputs.lock().unwrap().iter().filter(|p| p.exists()).cloned().collect() }
-#[tauri::command(async)]
-fn open_out(st: S) { if let Some(p) = existing(&st).first() { let _ = tauri_plugin_opener::reveal_item_in_dir(p); } }
+fn paths(st: &App, ids: &[u64]) -> Vec<PathBuf> {
+    let h = st.history.lock().unwrap();
+    ids.iter().filter_map(|i| h.iter().find(|x| x.id == *i)).map(|x| x.path.clone()).filter(|p| p.exists()).collect()
+}
 #[tauri::command]
-fn drag_out(app: AppHandle, st: S, index: usize) {
-    let Some(p) = st.outputs.lock().unwrap().get(index).filter(|p| p.exists()).cloned() else { return };
+fn history(st: S) -> Vec<Value> {
+    st.history.lock().unwrap().iter().map(|h| json!({ "id": h.id, "name": h.name, "preset": h.preset, "size": h.size, "time": h.time, "thumb": h.thumb, "exists": h.path.exists() })).collect()
+}
+#[tauri::command(async)]
+fn open_out(st: S, id: u64) { if let Some(p) = paths(&st, &[id]).first() { let _ = tauri_plugin_opener::reveal_item_in_dir(p); } }
+#[tauri::command]
+fn drag_out(app: AppHandle, st: S, id: u64) {
+    let Some(p) = paths(&st, &[id]).pop() else { return };
     let Some(w) = app.get_webview_window("main") else { return };
     #[cfg(windows)]
     {
@@ -201,10 +294,11 @@ fn kakao_rooms() -> Vec<kakao::Room> { kakao::rooms() }
 #[tauri::command(async)]
 fn kakao_open() -> bool { kakao::open() }
 #[tauri::command(async)]
-fn kakao_send(app: AppHandle, st: S, id: i64, title: String) -> Result<usize, String> {
+fn kakao_send(app: AppHandle, st: S, id: i64, title: String, outs: Vec<u64>) -> Result<usize, String> {
     static BUSY: Mutex<()> = Mutex::new(());
     let Ok(_one) = BUSY.try_lock() else { return Err("보내는 중입니다".into()) };
-    let list = existing(&st);
+    let list = paths(&st, &outs);
+    if list.len() != outs.len() { return Err("보낼 파일이 옮겨졌거나 지워졌습니다".into()); }
     if list.is_empty() { return Err("보낼 파일이 없습니다".into()); }
     #[cfg(windows)]
     let owner = app.get_webview_window("main").and_then(|w| w.hwnd().ok()).map_or(0, |h| h.0 as isize);
@@ -305,7 +399,7 @@ fn selftest_shot(app: AppHandle, st: S, name: String) {
 fn selftest_done(app: AppHandle, st: S, mut result: Value) {
     let Some(d) = st.selftest.clone() else { return };
     result["version"] = json!(app.package_info().version.to_string());
-    result["outputs"] = json!(existing(&st).len());
+    result["outputs"] = json!(st.history.lock().unwrap().iter().filter(|h| h.path.exists()).count());
     result["update"] = json!(update::check().map_or_else(|e| e, |r| r.version));
     let _ = std::fs::write(d.join("result.json"), serde_json::to_string_pretty(&result).unwrap());
     app.exit(0);
@@ -323,7 +417,7 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .manage(App { update: Mutex::new(json!({ "stage": "idle" })), selftest: selftest.clone(), ..Default::default() })
-        .invoke_handler(tauri::generate_handler![init, set_setting, add_files, pick_files, remove_file, pick_dir, estimate, start, cancel, open_out, drag_out, kakao_rooms, kakao_open, kakao_send, save_log, check_update, install_update, restart, selftest_prepare, selftest_shot, selftest_done])
+        .invoke_handler(tauri::generate_handler![init, set_setting, add_files, pick_files, remove_file, pick_dir, pick_folder, pick_audio, pick_mark, mark_image, history, estimate, start, cancel, open_out, drag_out, kakao_rooms, kakao_open, kakao_send, save_log, check_update, install_update, restart, selftest_prepare, selftest_shot, selftest_done])
         .setup(move |app| {
             let h = app.handle().clone();
             if cfg!(windows) {
@@ -332,7 +426,11 @@ fn main() {
                 if let Some(d) = [bundled, dev].into_iter().find(|d| d.exists()) { engine::set_bin_dir(d); }
             }
             if selftest.is_none() {
-                if let Some(s) = settings_file(&h).and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| serde_json::from_str::<Settings>(&t).ok()) { *h.state::<App>().settings.lock().unwrap() = s.fix(); }
+                if let Some(s) = settings_file(&h).and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| serde_json::from_str::<Settings>(&t).ok()) { 
+                    // 지난번 소리·워터마크가 모르는 사이 들어가지 않도록 켤 때마다 끔
+                    *h.state::<App>().settings.lock().unwrap() = Settings { audio: "keep".into(), wm: "none".into(), ..s.fix() };
+                }
+                if let Some(v) = history_file(&h).and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| serde_json::from_str(&t).ok()) { *h.state::<App>().history.lock().unwrap() = v; }
                 std::thread::spawn(move || {
                     std::thread::sleep(Duration::from_secs(4));
                     if update_now { // 배포 과정에서 업데이트가 실제로 되는지 확인할 때 사용

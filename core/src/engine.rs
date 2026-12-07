@@ -49,6 +49,14 @@ pub struct Info {
     pub audio: Option<AudioInfo>, pub codec: String, pub pix_fmt: String, pub rgb: bool, pub alpha: bool, pub bits: u32, pub color_unknown: bool, pub hdr: bool,
 }
 
+#[derive(Clone, Debug)]
+pub struct AddAudio { pub path: PathBuf, pub mix: bool, pub volume: f64 }
+#[derive(Clone, Debug)]
+pub struct Mark { pub path: PathBuf, pub spot: String, pub size: u32, pub opacity: f64 }
+/// 소리와 워터마크 옵션
+#[derive(Clone, Debug, Default)]
+pub struct Extra { pub no_audio: bool, pub audio: Option<AddAudio>, pub mark: Option<Mark> }
+
 struct Output { out: String, err: String }
 
 pub fn hidden(cmd: &mut Command) -> &mut Command {
@@ -168,6 +176,13 @@ pub fn probe(file: &Path) -> R<Info> {
     };
     describe(&mut i, v);
     Ok(i)
+}
+
+/// 첨부할 소리 파일의 길이(초)
+pub fn probe_audio(file: &Path) -> R<f64> {
+    let d = ffprobe(file).map_err(|_| Error::from("읽을 수 없는 소리 파일입니다"))?;
+    if !d["streams"].as_array().is_some_and(|l| l.iter().any(|x| x["codec_type"] == "audio")) { return Err("소리가 들어 있지 않은 파일입니다".into()); }
+    Ok(f(&d["format"], "duration"))
 }
 
 #[derive(Debug, Clone)]
@@ -290,14 +305,25 @@ impl Drop for TempFile {
     }
 }
 
-pub fn thumbnail(i: &Info) -> String {
+/// 작은 미리보기 그림
+pub fn picture(file: &Path, width: u32, png: bool) -> String {
+    let go = || -> R<String> {
+        let t = Temp::new()?;
+        let out = t.0.join(if png { "t.png" } else { "t.jpg" });
+        run("ffmpeg", &args!["-v", "error", "-nostdin", "-y", "-i", file.display(), "-map", "0:v:0", "-frames:v", "1", "-vf", format!("scale='min({width},iw)':-1"), out.display()], None, never(), None)?;
+        Ok(format!("data:image/{};base64,{}", if png { "png" } else { "jpeg" }, base64::engine::general_purpose::STANDARD.encode(fs::read(out)?)))
+    };
+    go().unwrap_or_default()
+}
+
+pub fn thumbnail(i: &Info, width: u32) -> String {
     let go = || -> R<String> {
         let t = Temp::new()?;
         let out = t.0.join("t.jpg");
         let mut a = args!["-v", "error", "-nostdin", "-y"];
         if !i.seq && i.duration > 1.0 { a.extend(args!["-ss", (i.duration * 0.25).min(20.0)]); }
         a.extend(i.input.clone());
-        a.extend(args!["-map", format!("0:{}", i.v_index), "-frames:v", "1", "-vf", "scale=960:-2", "-q:v", "4", out.display()]);
+        a.extend(args!["-map", format!("0:{}", i.v_index), "-frames:v", "1", "-vf", format!("scale={width}:-2"), "-q:v", "4", out.display()]);
         run("ffmpeg", &a, None, never(), None)?;
         Ok(format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(fs::read(out)?)))
     };
@@ -318,19 +344,38 @@ fn filters(p: &Plan, i: &Info) -> String {
     let rgb = i.rgb || i.alpha;
     v.push(format!("scale={}:{}:flags=lanczos:out_range=tv{}", p.w, p.h, if rgb { ":out_color_matrix=bt709" } else { "" }));
     v.extend(args!["setsar=1", "format=yuv420p"]);
-    if rgb || (i.color_unknown && i.h >= 720) { v.push("setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709".into()); }
+    if rgb || (i.color_unknown && i.h >= 720) { v.push(TAG709.into()); }
     v.join(",")
 }
 
-fn video_args(p: &Plan, i: &Info, gpu: bool) -> Vec<String> {
+const TAG709: &str = "setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709";
+
+/// 워터마크를 얹는 필터. k번째 입력이 워터마크 그림
+fn mark_graph(p: &Plan, i: &Info, src: &str, k: usize, m: &Mark, out: &str) -> String {
+    let (base, of, pf, yuv) = match p.video {
+        Video::V210 => (format!("scale={}:{}:flags=lanczos,format=yuv422p10le", p.w, p.h), "yuv422p10", "yuva422p10le", true),
+        Video::H264 | Video::Hevc => (filters(p, i), "yuv420", "yuva420p", true),
+        _ => (format!("format={}", if i.alpha { "rgba" } else { "rgb24" }), "rgb", "rgba", false),
+    };
+    let w = (p.w * m.size / 100).max(2);
+    let g = p.w * 3 / 100;
+    let x = match m.spot.as_str() { "tl" | "bl" => g.to_string(), "c" => "(W-w)/2".into(), _ => format!("W-w-{g}") };
+    let y = match m.spot.as_str() { "tl" | "tr" => g.to_string(), "c" => "(H-h)/2".into(), _ => format!("H-h-{g}") };
+    let color = if yuv { ":out_color_matrix=bt709:out_range=tv" } else { "" };
+    let tail = if filters(p, i).contains("setparams") && matches!(p.video, Video::H264 | Video::Hevc) { format!(",{TAG709}") } else { String::new() };
+    format!("{src}{base}[b];[{k}:v]format=rgba,colorchannelmixer=aa={:.3},scale={w}:-1:flags=lanczos{color},format={pf}[w];[b][w]overlay=x={x}:y={y}:format={of}{tail}{out}", m.opacity)
+}
+
+/// vf: 필터를 여기에 붙일지 (워터마크가 있으면 따로 만든 필터를 씀)
+fn video_args(p: &Plan, i: &Info, gpu: bool, vf: bool) -> Vec<String> {
     match p.video {
         Video::Copy => { let mut a = args!["-c:v", "copy"]; if i.codec == "hevc" { a.extend(args!["-tag:v", "hvc1"]); } a }
         Video::Qtrle => args!["-c:v", "qtrle", "-pix_fmt", if i.alpha { "argb" } else { "rgb24" }],
         Video::Png => args!["-c:v", "png", "-pix_fmt", if i.alpha { "rgba64be" } else { "rgb48be" }],
-        Video::V210 => args!["-vf", "scale=flags=lanczos", "-c:v", "v210", "-pix_fmt", "yuv422p10le"],
+        Video::V210 => args!["-c:v", "v210", "-pix_fmt", "yuv422p10le"],
         Video::H264 | Video::Hevc => {
             let hevc = p.video == Video::Hevc;
-            let mut a = args!["-vf", filters(p, i)];
+            let mut a = if vf { args!["-vf", filters(p, i)] } else { vec![] };
             if gpu { a.extend(args!["-c:v", if hevc { "hevc_nvenc" } else { "h264_nvenc" }, "-preset", "p6", "-tune", "hq", "-rc", "vbr", "-cq", p.crf + 2, "-b:v", "0"]); }
             else if hevc { a.extend(args!["-c:v", "libx265", "-preset", "slow", "-crf", p.crf, "-x265-params", "log-level=error"]); }
             else if let Some(r) = p.two_pass { a.extend(args!["-c:v", "libx264", "-preset", "slow", "-b:v", r]); }
@@ -342,12 +387,12 @@ fn video_args(p: &Plan, i: &Info, gpu: bool) -> Vec<String> {
     }
 }
 
-fn audio_args(p: &Plan, a: Option<&AudioInfo>) -> Vec<String> {
-    match (a, p.audio) {
+fn audio_args(p: &Plan, channels: Option<u64>) -> Vec<String> {
+    match (channels, p.audio) {
         (None, _) => args!["-an"],
         (_, PA::Copy) => args!["-c:a", "copy"],
         (_, PA::Pcm) => args!["-c:a", "pcm_s24le"],
-        (Some(a), PA::Aac) => args!["-c:a", "aac", "-b:a", p.audio_rate as u64, "-ac", if a.channels == 1 { 1 } else { 2 }],
+        (Some(n), PA::Aac) => args!["-c:a", "aac", "-b:a", p.audio_rate as u64, "-ac", if n == 1 { 1 } else { 2 }],
     }
 }
 
@@ -356,15 +401,18 @@ fn count_frames(file: &Path) -> R<u64> {
     Ok(number(o.out.trim()).unwrap_or(0.0) as u64)
 }
 
-fn quality(out: &Path, p: &Plan, i: &Info, cancel: &AtomicBool) -> R<(bool, String)> {
+fn quality(out: &Path, p: &Plan, i: &Info, mark: Option<&Mark>, cancel: &AtomicBool) -> R<(bool, String)> {
     static VMAF: OnceLock<bool> = OnceLock::new();
     let vmaf = match VMAF.get() { Some(v) => *v, None => { let v = run("ffmpeg", &args!["-hide_banner", "-filters"], None, never(), None)?.out.contains(" libvmaf "); *VMAF.get_or_init(|| v) } };
     let n = (std::thread::available_parallelism().map_or(2, |x| x.get()) / 2).clamp(1, 8);
     let metric = if vmaf { format!("libvmaf=n_subsample=5:n_threads={n}") } else { "ssim".into() };
-    let graph = format!("[0:v:0]setpts=PTS-STARTPTS,format=yuv420p[d];[1:{}]{},setpts=PTS-STARTPTS[r];[d][r]{metric}", i.v_index, filters(p, i));
+    let src = format!("[1:{}]", i.v_index);
+    let reference = match mark { Some(m) => mark_graph(p, i, &src, 2, m, "[q];[q]setpts=PTS-STARTPTS[r]"), None => format!("{src}{},setpts=PTS-STARTPTS[r]", filters(p, i)) };
+    let graph = format!("[0:v:0]setpts=PTS-STARTPTS,format=yuv420p[d];{reference};[d][r]{metric}");
     let mut a = args!["-hide_banner", "-nostdin", "-r", i.fps, "-i", out.display()];
     if !i.seq { a.extend(args!["-r", i.fps]); }
     a.extend(i.input.clone());
+    if let Some(m) = mark { a.extend(args!["-i", m.path.display()]); }
     a.extend(args!["-lavfi", graph, "-f", "null", "-"]);
     let o = run("ffmpeg", &a, None, cancel, None)?;
     let score = if vmaf { after(&o.err, "VMAF score:") } else { after(&o.err, "All:") }.and_then(number).ok_or("화질을 읽지 못했습니다")?;
@@ -389,24 +437,30 @@ fn num(n: u64) -> String {
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct Progress { pub p: f64, pub frame: u64, pub frames: u64, pub speed: f64, pub bytes: u64 }
 pub struct Done { pub out: PathBuf, pub size: u64 }
-pub struct Opt<'a> { pub preset: &'a str, pub speed: bool, pub dir: Option<&'a Path>, pub gpu: bool, pub limit: Option<u64> }
+pub struct Opt<'a> { pub preset: &'a str, pub speed: bool, pub dir: Option<&'a Path>, pub gpu: bool, pub limit: Option<u64>, pub extra: &'a Extra }
 
 pub fn encode(info: &Info, o: &Opt, cancel: &AtomicBool, log: &dyn Fn(&str, &str), progress: &dyn Fn(Progress)) -> R<Done> {
-    let mut plan = make_plan(o.preset, o.speed, info, o.gpu);
+    let mark = o.extra.mark.as_ref();
+    let added = o.extra.audio.as_ref().filter(|_| !o.extra.no_audio);
+    let mut plan = make_plan(o.preset, o.speed, info, o.gpu, mark.is_some());
+    if added.is_some() && plan.audio == PA::Copy { plan.audio = PA::Aac; }
     if o.limit.is_some() { plan.limit = o.limit; }
     log("분석", &format!("{} 여는 중", info.name));
     let frames = if info.frames > 0 { info.frames } else { count_frames(&info.path)? };
     log("분석", &format!("{}×{}, {}fps, {}프레임, 소리 {}", info.w, info.h, (info.fps * 100.0).round() / 100.0, num(frames), if info.audio.is_some() { "있음" } else { "없음" }));
     if info.hdr { log("주의", "HDR 영상이라 색이 원본과 다르게 보일 수 있습니다"); }
     if info.alpha && plan.ext == ".mp4" { log("설정", "투명한 배경은 검은색으로 채웁니다"); }
-    let mut audio = info.audio.as_ref();
+    let mut audio = info.audio.as_ref().filter(|_| !o.extra.no_audio && added.map_or(true, |a| a.mix));
     if let Some(a) = audio {
         match is_silent(info, a, cancel) { Ok(true) => { audio = None; log("설정", "무음 트랙이라 소리를 뺐습니다"); } Err(Error::Cancelled) => return Err(Error::Cancelled), _ => {} }
     }
     let label = match plan.video { Video::H264 => "H.264", Video::Hevc => "H.265", Video::Copy => "원본 그대로", Video::V210 => "무압축", _ => "무손실" };
     log("설정", &format!("{}: {} {label}, {}×{}", plan.name, plan.ext[1..].to_uppercase(), plan.w, plan.h));
     for n in &plan.notes { log("설정", n); }
-    log("설정", match (audio, plan.audio) { (None, _) => "소리 없이 영상만 저장", (_, PA::Pcm) => "소리 포함, 무압축 PCM", (_, PA::Copy) => "소리 포함, 원본 그대로", _ => "소리 포함, AAC" });
+    if mark.is_some() { log("설정", "워터마크를 넣습니다"); }
+    if let Some(a) = added {
+        log("설정", &format!("{} {}", a.path.file_name().unwrap_or_default().to_string_lossy(), if audio.is_some() { "소리를 원본 소리와 함께 넣습니다" } else { "소리를 넣습니다" }));
+    } else if o.extra.no_audio { log("설정", "소리를 제외합니다"); } else { log("설정", match (audio, plan.audio) { (None, _) => "소리 없이 영상만 저장", (_, PA::Pcm) => "소리 포함, 무압축 PCM", (_, PA::Copy) => "소리 포함, 원본 그대로", _ => "소리 포함, AAC" }); }
 
     let dir = o.dir.or(info.path.parent()).unwrap_or(Path::new(".")).to_path_buf();
     fs::create_dir_all(&dir)?;
@@ -444,27 +498,46 @@ pub fn encode(info: &Info, o: &Opt, cancel: &AtomicBool, log: &dyn Fn(&str, &str
         };
         run("ffmpeg", &a, Some(&tmp_dir.0), cancel, Some(&mut on)).map(|_| ())
     };
-    let mut maps = args!["-map", format!("0:{}", info.v_index)];
-    if let Some(a) = audio { maps.extend(args!["-map", format!("0:{}", a.index)]); }
+    // 입력: 0 원본, 그다음 워터마크와 첨부한 소리
+    let mut inputs = info.input.clone();
+    let mut next = 1;
+    let mut input = |p: &Path| { inputs.extend(args!["-i", p.display()]); next += 1; next - 1 };
+    let mark_at = mark.map(|m| input(&m.path));
+    let sound_at = added.map(|a| input(&a.path));
+    let a_graph = added.zip(sound_at).map(|(a, k)| {
+        let d = info.duration;
+        let x = |out: &str| format!("[{k}:a:0]volume={:.3},aresample=48000,apad,atrim=0:{d}{out}", a.volume);
+        match audio { Some(s) => format!("{};[0:{}]aresample=48000,apad,atrim=0:{d}[m];[m][x]amix=inputs=2:duration=longest:normalize=0[a]", x("[x]"), s.index), None => x("[a]") }
+    });
+    let v_map = if mark.is_some() { "[v]".to_string() } else { format!("0:{}", info.v_index) };
+    let mut maps = args!["-map", v_map];
+    if a_graph.is_some() { maps.extend(args!["-map", "[a]"]); } else if let Some(a) = audio { maps.extend(args!["-map", format!("0:{}", a.index)]); }
     maps.extend(args!["-map_metadata", "-1", "-sn", "-dn"]);
+    let channels = if added.is_some() { Some(2) } else { audio.map(|a| a.channels) };
+    let graph = |p: &Plan, sound: bool| -> Vec<String> {
+        let v = mark.zip(mark_at).map(|(m, k)| mark_graph(p, info, &format!("[0:{}]", info.v_index), k, m, "[v]"));
+        let g: Vec<String> = v.into_iter().chain(a_graph.clone().filter(|_| sound)).collect();
+        if g.is_empty() { vec![] } else { args!["-filter_complex", g.join(";")] }
+    };
     let cmd = |parts: &[&[String]]| parts.concat();
     let fast = if plan.ext == ".mp4" { args!["-movflags", "+faststart"] } else { vec![] };
     let out_arg = vec![tmp_s.clone()];
 
     for n in 0.. {
-        let aud = audio_args(&plan, audio);
+        let aud = audio_args(&plan, channels);
+        let (g, no_mark) = (graph(&plan, true), mark.is_none());
         let span = if plan.check_quality { 0.8 } else { 0.97 };
         let mut done = false;
         if plan.two_pass.is_some() {
             log("변환", "1차 분석 시작 (두 번 나눠 인코딩해 한도 안에서 화질을 높입니다)");
-            let v = video_args(&plan, info, false);
-            ff(cmd(&[&info.input, &args!["-map", format!("0:{}", info.v_index)], &v, &args!["-pass", "1", "-passlogfile", "pass", "-an", "-f", "null", "-"]]), 0.0, 0.35, "1차 ")?;
+            let v = video_args(&plan, info, false, no_mark);
+            ff(cmd(&[&inputs, &graph(&plan, false), &args!["-map", v_map], &v, &args!["-pass", "1", "-passlogfile", "pass", "-an", "-f", "null", "-"]]), 0.0, 0.35, "1차 ")?;
             log("변환", "2차 인코딩 시작");
-            ff(cmd(&[&info.input, &maps, &v, &args!["-pass", "2", "-passlogfile", "pass"], &aud, &fast, &out_arg]), 0.35, span, "2차 ")?;
+            ff(cmd(&[&inputs, &g, &maps, &v, &args!["-pass", "2", "-passlogfile", "pass"], &aud, &fast, &out_arg]), 0.35, span, "2차 ")?;
             done = true;
         } else if plan.gpu {
             log("변환", "그래픽카드로 인코딩 시작");
-            match ff(cmd(&[&info.input, &maps, &video_args(&plan, info, true), &aud, &fast, &out_arg]), 0.0, span, "") {
+            match ff(cmd(&[&inputs, &g, &maps, &video_args(&plan, info, true, no_mark), &aud, &fast, &out_arg]), 0.0, span, "") {
                 Ok(()) => done = true,
                 Err(Error::Cancelled) => return Err(Error::Cancelled),
                 Err(_) => { plan.gpu = false; log("주의", "그래픽카드를 쓸 수 없어 CPU로 다시 시작합니다"); }
@@ -472,7 +545,7 @@ pub fn encode(info: &Info, o: &Opt, cancel: &AtomicBool, log: &dyn Fn(&str, &str
         }
         if !done {
             log("변환", if plan.video == Video::Copy { "원본을 그대로 옮겨 담는 중" } else { "CPU로 인코딩 시작" });
-            ff(cmd(&[&info.input, &maps, &video_args(&plan, info, false), &aud, &fast, &out_arg]), 0.0, span, "")?;
+            ff(cmd(&[&inputs, &g, &maps, &video_args(&plan, info, false, no_mark), &aud, &fast, &out_arg]), 0.0, span, "")?;
         }
         let size = fs::metadata(&tmp.0)?.len();
         if let Some(limit) = plan.limit.filter(|l| size > *l) {
@@ -487,7 +560,7 @@ pub fn encode(info: &Info, o: &Opt, cancel: &AtomicBool, log: &dyn Fn(&str, &str
         }
         if plan.check_quality {
             log("검사", "원본과 화질을 비교하는 중");
-            match quality(&tmp.0, &plan, info, cancel) {
+            match quality(&tmp.0, &plan, info, mark, cancel) {
                 Err(Error::Cancelled) => return Err(Error::Cancelled),
                 Err(_) => log("주의", "화질을 비교하지 못했습니다"),
                 Ok((true, t)) => log("검사", &format!("{t} 통과")),
@@ -532,10 +605,11 @@ mod tests {
     fn make(args: &[&str], out: &str) { let mut a = vec!["-v", "error", "-y"]; a.extend(args); a.push(out); ffmpeg(&a).unwrap(); }
     const SRC: &[&str] = &["-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=2"];
     fn one(p: PathBuf) -> Info { let (mut i, e) = collect(&[p], 30); assert!(e.is_empty(), "{e:?}"); i.remove(0) }
-    fn go(i: &Info, preset: &str, speed: bool, limit: Option<u64>) -> (Done, String) {
+    fn go(i: &Info, preset: &str, speed: bool, limit: Option<u64>) -> (Done, String) { gox(i, preset, speed, limit, &Extra::default()) }
+    fn gox(i: &Info, preset: &str, speed: bool, limit: Option<u64>, extra: &Extra) -> (Done, String) {
         let logs = Mutex::new(String::new());
         let last = Mutex::new(0.0);
-        let d = encode(i, &Opt { preset, speed, dir: None, gpu: false, limit }, never(), &|t, x| logs.lock().unwrap().push_str(&format!("{t} {x}\n")), &|p| { assert!((0.0..=1.0).contains(&p.p)); *last.lock().unwrap() = p.p; }).unwrap_or_else(|e| panic!("{e:?}\n{}", logs.lock().unwrap()));
+        let d = encode(i, &Opt { preset, speed, dir: None, gpu: false, limit, extra }, never(), &|t, x| logs.lock().unwrap().push_str(&format!("{t} {x}\n")), &|p| { assert!((0.0..=1.0).contains(&p.p)); *last.lock().unwrap() = p.p; }).unwrap_or_else(|e| panic!("{e:?}\n{}", logs.lock().unwrap()));
         assert_eq!(*last.lock().unwrap(), 1.0);
         (d, logs.into_inner().unwrap())
     }
@@ -545,10 +619,10 @@ mod tests {
         assert_eq!(fit(3840, 2160, 1080), (1920, 1080)); assert_eq!(fit(2160, 3840, 1080), (1080, 1920)); assert_eq!(fit(1280, 720, 1080), (1280, 720)); assert_eq!(fit(641, 361, 1080), (640, 360));
     }
     #[test] fn 긴_영상은_카톡_한도에_맞춘다() {
-        let p = make_plan("kakao", false, &Info { duration: 1200.0, ..base() }, false);
+        let p = make_plan("kakao", false, &Info { duration: 1200.0, ..base() }, false, false);
         assert!(p.w.min(p.h) <= 1080 && (p.two_pass.unwrap() as f64 + p.audio_rate) * 150.0 <= KAKAO_LIMIT as f64);
-        assert_eq!(make_plan("kakao", false, &base(), false).w, 3840);
-        for d in [5.0, 60.0, 3600.0] { assert!(estimate("kakao", false, &Info { duration: d, ..base() }) <= KAKAO_LIMIT); }
+        assert_eq!(make_plan("kakao", false, &base(), false, false).w, 3840);
+        for d in [5.0, 60.0, 3600.0] { assert!(estimate("kakao", false, &Info { duration: d, ..base() }, false) <= KAKAO_LIMIT); }
     }
     #[test] fn 빠진_프레임을_찾는다() {
         let g = group_sequences(&["s_0001.png", "s_0002.png", "s_0004.png"].map(String::from));
@@ -587,7 +661,7 @@ mod tests {
         let d = dir("복사");
         make(&[SRC, &["-f", "lavfi", "-i", "sine=d=2", "-pix_fmt", "yuv420p", "-c:a", "aac"]].concat(), &d.s("ok.mp4"));
         let i = one(d.p("ok.mp4"));
-        assert_eq!(make_plan("kakao", false, &i, false).video, Video::Copy);
+        assert_eq!(make_plan("kakao", false, &i, false, false).video, Video::Copy);
         go(&i, "kakao", false, None);
     }
     #[test] fn 투명_이미지_묶음() {
@@ -607,11 +681,53 @@ mod tests {
         fs::remove_file(r.join("shot_0010.png")).unwrap();
         assert!(collect(&[r], 24).1[0].contains("빠진 프레임이 1장"));
     }
+    fn luma(file: &Path, crop: &str) -> f64 {
+        let o = run("ffmpeg", &args!["-v", "error", "-ss", "1", "-i", file.display(), "-frames:v", "1", "-vf", format!("crop={crop},format=gray,signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-"), "-f", "null", "-"], None, never(), None).unwrap();
+        after(&o.out, "YAVG=").and_then(number).unwrap()
+    }
+    #[test] fn 워터마크() {
+        let d = dir("워터마크");
+        make(&["-f", "lavfi", "-i", "color=c=black:s=1280x720:r=30:d=2", "-pix_fmt", "yuv420p"], &d.s("a.mp4"));
+        make(&["-f", "lavfi", "-i", "color=c=black:s=1280x720:r=30:d=2", "-c:v", "prores_ks"], &d.s("b.mov"));
+        make(&["-f", "lavfi", "-i", "color=c=white:s=200x100,format=rgba", "-frames:v", "1"], &d.s("흰 로고.png"));
+        let x = |spot: &str, opacity| Extra { mark: Some(Mark { path: d.p("흰 로고.png"), spot: spot.into(), size: 20, opacity }), ..Default::default() };
+        // 1280의 20% = 256×128, 여백 38
+        let (a, b) = (one(d.p("a.mp4")), one(d.p("b.mov")));
+        for (i, id, speed) in [(&a, "kakao", false), (&a, "kakao", true), (&b, "global", false), (&b, "std", false), (&b, "master", false)] {
+            let (r, l) = gox(i, id, speed, None, &x("br", 1.0));
+            assert!(luma(&r.out, "200:100:1010:570") > 200.0, "{id} {l}");
+            assert!(luma(&r.out, "200:100:60:60") < 30.0, "{id}");
+            if speed { assert!(l.contains(" 통과"), "{l}"); }
+        }
+        let (r, _) = gox(&a, "mail", false, None, &x("tl", 0.5));
+        let v = luma(&r.out, "200:100:60:60");
+        assert!((90.0..170.0).contains(&v), "{v}");
+        let (r, l) = gox(&a, "mail", false, Some(60_000), &x("c", 1.0));
+        assert!(r.size <= 60_000 && luma(&r.out, "100:60:590:330") > 150.0, "{l}");
+    }
+    #[test] fn 소리_제외와_첨부() {
+        let d = dir("소리 첨부");
+        make(&[SRC, &["-f", "lavfi", "-i", "sine=f=440:d=2", "-pix_fmt", "yuv420p", "-c:a", "aac"]].concat(), &d.s("있음.mp4"));
+        make(&[SRC, &["-pix_fmt", "yuv420p"]].concat(), &d.s("없음.mp4"));
+        make(&["-f", "lavfi", "-i", "sine=f=880:d=1"], &d.s("짧은 음악.wav"));
+        make(&["-f", "lavfi", "-i", "sine=f=880:d=9"], &d.s("긴 음악.mp3"));
+        assert!((probe_audio(&d.p("긴 음악.mp3")).unwrap() - 9.0).abs() < 0.2 && probe_audio(&d.p("없음.mp4")).is_err());
+        let (yes, no) = (one(d.p("있음.mp4")), one(d.p("없음.mp4")));
+        for id in ["kakao", "std", "master"] {
+            assert!(probe(&gox(&yes, id, false, None, &Extra { no_audio: true, ..Default::default() }).0.out).unwrap().audio.is_none());
+            for (i, f, mix) in [(&yes, "짧은 음악.wav", false), (&yes, "긴 음악.mp3", true), (&no, "긴 음악.mp3", true), (&no, "짧은 음악.wav", false)] {
+                let (r, l) = gox(i, id, false, None, &Extra { audio: Some(AddAudio { path: d.p(f), mix, volume: 0.8 }), ..Default::default() });
+                let o = probe(&r.out).unwrap();
+                assert!((o.duration - 2.0).abs() < 0.15, "{id} {f} {} {l}", o.duration);
+                assert!(!is_silent(&o, o.audio.as_ref().unwrap(), never()).unwrap());
+            }
+        }
+    }
     #[test] fn 취소하면_남기지_않는다() {
         let d = dir("취소");
         make(&["-f", "lavfi", "-i", "testsrc2=s=1280x720:r=30:d=20", "-c:v", "mpeg4"], &d.s("long.avi"));
         let c = AtomicBool::new(false);
-        let r = encode(&one(d.p("long.avi")), &Opt { preset: "global", speed: false, dir: None, gpu: false, limit: None }, &c, &|_, _| {}, &|_| c.store(true, Ordering::Relaxed));
+        let r = encode(&one(d.p("long.avi")), &Opt { preset: "global", speed: false, dir: None, gpu: false, limit: None, extra: &Extra::default() }, &c, &|_, _| {}, &|_| c.store(true, Ordering::Relaxed));
         assert!(matches!(r, Err(Error::Cancelled)));
         assert_eq!(list(&d.0), vec!["long.avi"]);
     }

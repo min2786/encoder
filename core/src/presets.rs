@@ -51,7 +51,8 @@ fn source_cap(i: &Info) -> f64 {
     }
 }
 
-pub fn make_plan(id: &str, speed: bool, i: &Info, gpu: bool) -> Plan {
+/// force: 워터마크처럼 화면을 바꾸는 작업이 있어 원본을 그대로 담을 수 없음
+pub fn make_plan(id: &str, speed: bool, i: &Info, gpu: bool, force: bool) -> Plan {
     let full = fit(i.w, i.h, u32::MAX);
     let base = Plan {
         name: match (id, speed) { ("kakao", true) => "카톡 속도 우선", ("kakao", _) => "카톡 화질 우선", ("mail", _) => "메일 전송용", ("global", _) => "해외 전송용", ("std", _) => "표준", _ => "납품용" },
@@ -66,7 +67,7 @@ pub fn make_plan(id: &str, speed: bool, i: &Info, gpu: bool) -> Plan {
         "kakao" if speed => Plan { crf: 28, maxrate: cap(Some(KAKAO_LIMIT)), w: hd.0, h: hd.1, audio_rate: 96e3, limit: Some(KAKAO_LIMIT), check_quality: true, ..base },
         "kakao" | "mail" => {
             let limit = if id == "kakao" { KAKAO_LIMIT } else { MAIL_LIMIT };
-            let plays = !i.seq && i.codec == "h264" && i.pix_fmt == "yuv420p" && !i.rotated && i.audio.as_ref().map_or(true, |a| a.codec == "aac");
+            let plays = !force && !i.seq && i.codec == "h264" && i.pix_fmt == "yuv420p" && !i.rotated && i.audio.as_ref().map_or(true, |a| a.codec == "aac");
             if plays && i.size <= limit {
                 return Plan { video: Video::Copy, audio: Audio::Copy, limit: Some(limit), notes: vec!["이미 전송에 알맞은 영상이라 화질 손실 없이 그대로 담습니다".into()], ..base };
             }
@@ -85,7 +86,7 @@ pub fn make_plan(id: &str, speed: bool, i: &Info, gpu: bool) -> Plan {
         "global" => Plan { video: Video::Hevc, crf: 26, w: hd.0, h: hd.1, audio_rate: 96e3, maxrate: cap(None), gpu, ..base },
         "std" => Plan { crf: 16, audio_rate: 320e3, maxrate: cap(None), gpu, ..base },
         _ => {
-            let (video, note) = if MOV_COPY.contains(&i.codec.as_str()) { (Video::Copy, "영상을 다시 압축하지 않고 그대로 MOV에 담습니다") }
+            let (video, note) = if !force && MOV_COPY.contains(&i.codec.as_str()) { (Video::Copy, "영상을 다시 압축하지 않고 그대로 MOV에 담습니다") }
                 else if i.rgb && i.bits <= 8 { (Video::Qtrle, "무손실 Animation 코덱으로 저장합니다") }
                 else if i.rgb { (Video::Png, "16비트 무손실 PNG 코덱으로 저장합니다") }
                 else { (Video::V210, "10비트 무압축으로 저장합니다") };
@@ -95,8 +96,8 @@ pub fn make_plan(id: &str, speed: bool, i: &Info, gpu: bool) -> Plan {
 }
 
 /// 예상 용량(바이트). 화면 안내용 어림값
-pub fn estimate(id: &str, speed: bool, i: &Info) -> u64 {
-    let p = make_plan(id, speed, i, false);
+pub fn estimate(id: &str, speed: bool, i: &Info, force: bool) -> u64 {
+    let p = make_plan(id, speed, i, false, force);
     if p.video == Video::Copy { return i.size; }
     let audio = match (&i.audio, p.audio) { (None, _) => 0.0, (_, Audio::Pcm) => 2.3e6, _ => p.audio_rate };
     let bpp = match p.video {
