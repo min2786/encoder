@@ -7,10 +7,12 @@ on:
 permissions:
   contents: write
 concurrency: release
+env:
+  VERSION: 1.0.${{ github.run_number }}
 jobs:
   release:
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     defaults:
       run:
         shell: bash
@@ -19,34 +21,66 @@ jobs:
         with: { fetch-depth: 0 }
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
       - run: npm ci
       - run: npm run ffmpeg
       - name: 인코딩 테스트
-        run: npm test
-      - name: 버전 정하기
-        run: |
-          npm version "1.0.${{ github.run_number }}" --no-git-tag-version --allow-same-version
-          echo "VERSION=1.0.${{ github.run_number }}" >> "$GITHUB_ENV"
+        run: cargo test -p sid-encoder-core
       - name: 설치 파일 만들기
-        run: npm run dist
-      - name: 설치해서 실제로 돌려 보기
-        shell: pwsh
         run: |
-          Start-Process -Wait "dist\SID-Encoder-Setup.exe" -ArgumentList '/S'
-          $exe = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter 'SID Encoder.exe' | Select-Object -First 1
-          if (-not $exe) { throw '설치된 프로그램을 찾지 못했습니다' }
+          npx tauri build --config "{\"version\":\"$VERSION\"}"
+          mkdir -p dist
+          cp target/release/bundle/nsis/*-setup.exe dist/SID-Encoder-Setup.exe
+          last=$(git describe --tags --abbrev=0 2>/dev/null || true)
+          echo "LAST=$last" >> "$GITHUB_ENV"
+          git log ${last:+$last..}HEAD --no-merges --pretty='- %s' > dist/notes.md
+          node scripts/latest.mjs "$VERSION" dist/SID-Encoder-Setup.exe dist/notes.md > dist/latest.yml
+          ls -l dist target/release/*.exe; cat dist/latest.yml
+      - name: 예전 버전(1.0.1) 위에 설치해서 실제로 돌려 보기
+        shell: pwsh
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          gh release download v1.0.1 -p SID-Encoder-Setup.exe -D old
+          Start-Process -Wait old\SID-Encoder-Setup.exe -ArgumentList '/S'
+          if (-not (Test-Path "$env:LOCALAPPDATA\Programs\sid-encoder\SID Encoder.exe")) { throw '예전 버전 설치 실패' }
+          Start-Process -Wait dist\SID-Encoder-Setup.exe -ArgumentList '/S'
+          if (Test-Path "$env:LOCALAPPDATA\Programs\sid-encoder\SID Encoder.exe") { throw '예전 버전이 남아 있습니다' }
+          $dir = "$env:LOCALAPPDATA\SID Encoder"; $exe = "$dir\sid-encoder.exe"
+          if (-not (Test-Path $exe)) { throw '설치된 프로그램을 찾지 못했습니다' }
+          "설치 용량: {0:N0}MB" -f ((Get-ChildItem $dir -Recurse | Measure-Object Length -Sum).Sum / 1MB)
+          Get-ChildItem ([Environment]::GetFolderPath('Desktop')), "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Filter '*SID*' -Recurse | ForEach-Object FullName
           New-Item -ItemType Directory -Force selftest | Out-Null
-          $p = Start-Process -PassThru -FilePath $exe.FullName -ArgumentList "--selftest=$PWD\selftest"
+          $p = Start-Process -PassThru $exe -ArgumentList "--selftest=$PWD\selftest"
+          Start-Sleep 8
+          "메모리(대기 중): {0:N0}MB" -f ((Get-Process sid-encoder, msedgewebview2 -ErrorAction SilentlyContinue | Measure-Object WorkingSet64 -Sum).Sum / 1MB)
           if (-not $p.WaitForExit(600000)) { $p.Kill(); throw '자체 점검 시간 초과' }
           Get-Content selftest\result.json -Encoding utf8
-          if (-not (Get-Content selftest\result.json -Raw -Encoding utf8 | ConvertFrom-Json).ok) { throw '자체 점검 실패' }
+          $r = Get-Content selftest\result.json -Raw -Encoding utf8 | ConvertFrom-Json
+          if (-not $r.ok -or $r.outputs -ne 2 -or $r.version -ne $env:VERSION) { throw '자체 점검 실패' }
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: selftest, path: "selftest/*.png\nselftest/result.json", if-no-files-found: ignore }
       - name: 릴리스 올리기
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
-          last=$(git describe --tags --abbrev=0 2>/dev/null || true)
-          git log ${last:+$last..}HEAD --no-merges --pretty='- %s' > notes.md
-          gh release create "v$VERSION" dist/SID-Encoder-Setup.exe dist/SID-Encoder-Setup.exe.blockmap dist/latest.yml \
-            --target "$GITHUB_SHA" --title "SID Encoder $VERSION" --notes-file notes.md --latest
+          gh release create "v$VERSION" dist/SID-Encoder-Setup.exe dist/latest.yml \
+            --target "$GITHUB_SHA" --title "SID Encoder $VERSION" --notes-file dist/notes.md --latest
+      - name: 이전 버전에서 업데이트되는지 확인
+        if: env.LAST != '' && env.LAST != 'v1.0.1'
+        shell: pwsh
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          Start-Sleep 20
+          gh release download $env:LAST -p SID-Encoder-Setup.exe -D prev
+          Start-Process -Wait prev\SID-Encoder-Setup.exe -ArgumentList '/S'
+          $exe = "$env:LOCALAPPDATA\SID Encoder\sid-encoder.exe"
+          "설치된 이전 버전: " + (Get-Item $exe).VersionInfo.ProductVersion
+          Start-Process $exe -ArgumentList '--update-now'
+          $ok = $false
+          foreach ($i in 1..60) {
+            Start-Sleep 4
+            if ((Test-Path $exe) -and (Get-Item $exe).VersionInfo.ProductVersion -eq $env:VERSION -and (Get-Process sid-encoder -ErrorAction SilentlyContinue)) { $ok = $true; break }
+          }
+          if (-not $ok) { throw '업데이트가 되지 않았습니다' }
+          "업데이트 확인: $env:VERSION 로 바뀌고 다시 실행됨"

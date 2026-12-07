@@ -29,8 +29,8 @@ function buildPresets() {
   for (const [id, name, desc] of PRESETS) {
     const input = el('input', { type: 'radio', name: 'preset', value: id });
     input.onchange = () => { st.set.preset = id; sid.setSetting('preset', id); paint(); };
-    const ico = id === 'kakao' ? el('img', { className: 'ico', src: '../../assets/kakaotalk.png', alt: '' }) : el('span', { className: 'ico' }, svg(ICON[id]));
-    const title = el('b'); if (id === 'mail') title.append(el('img', { src: '../../assets/naver.png', alt: '네이버' })); title.append(name);
+    const ico = id === 'kakao' ? el('img', { className: 'ico', src: 'assets/kakaotalk.png', alt: '' }) : el('span', { className: 'ico' }, svg(ICON[id]));
+    const title = el('b'); if (id === 'mail') title.append(el('img', { src: 'assets/naver.png', alt: '네이버' })); title.append(name);
     const box = el('div', { className: 'preset' + (id === 'std' ? ' gap' : '') }, el('label', {}, input, ico, el('span', { className: 'txt' }, title, el('small', { textContent: desc })), el('span', { className: 'sz' })));
     box.dataset.id = id;
     if (id === 'kakao') {
@@ -61,7 +61,7 @@ function paint() {
 
   for (const f of files) {
     f.btn.setAttribute('aria-pressed', f.id === st.hero);
-    f.btn.classList.toggle('gray', run && !f.out); f.btn.classList.toggle('out', !ready && !!f.out); f.btn.draggable = !ready && !!f.out;
+    f.btn.classList.toggle('gray', run && !f.out); f.btn.classList.toggle('out', !ready && !!f.out);
     f.btn.querySelector('i').textContent = ready ? size(f.size) : f.out ? '완료 ' + size(f.out.size) : f.fail ? '실패' : f.id === st.cur && run ? Math.floor((st.prog?.p ?? 0) * 100) + '%' : '대기';
   }
   $('#addCell').hidden = !ready;
@@ -101,7 +101,8 @@ function stats(list) {
   while (box.children.length < list.length) box.append(el('div', {}, el('span'), el('b')));
   list.forEach(([k, v], i) => { box.children[i].firstChild.textContent = k; box.children[i].lastChild.textContent = v; });
 }
-function addLog({ time, tag, text }) {
+function addLog({ tag, text }) {
+  const time = new Date().toTimeString().slice(0, 8);
   st.logs.push(`${time} [${tag}] ${text}`);
   const box = $('#log'), top = box.scrollTop;
   box.prepend(el('div', { className: 'line ' + tag }, el('time', { textContent: time }), el('b', { textContent: tag }), el('span', { textContent: text })));
@@ -115,7 +116,11 @@ async function added({ added: list, errors }) {
     f.btn = el('button', { type: 'button', className: 'thumb', title: f.name }, el('span', { className: 'pic' }, ...(f.thumb ? [el('img', { src: f.thumb, alt: '' })] : [])), el('b', { textContent: f.name.replace(/\.[^.]+$/, '') }), el('i'));
     f.btn.dataset.id = f.id;
     f.btn.onclick = () => { if (stage() !== 'run') { st.hero = f.id; paint(); } };
-    f.btn.ondragstart = (e) => { e.preventDefault(); if (f.out) sid.drag(f.out.index); };
+    f.btn.ondragstart = (e) => e.preventDefault();
+    // 변환한 영상을 다른 프로그램으로 끌어다 놓기: 조금 움직이면 시작
+    f.btn.onpointerdown = (e) => { f.from = e.button === 0 && f.out && stage() !== 'ready' ? [e.clientX, e.clientY] : null; };
+    f.btn.onpointermove = (e) => { if (f.from && e.buttons === 1 && Math.hypot(e.clientX - f.from[0], e.clientY - f.from[1]) > 5) { f.from = null; sid.drag(f.out.index); } };
+    f.btn.onpointerup = () => { f.from = null; };
     const x = el('button', { type: 'button', className: 'x', textContent: '×' }); x.setAttribute('aria-label', f.name + ' 빼기');
     x.onclick = async () => { st.files = st.files.filter((y) => y !== f); f.cell.remove(); await sid.removeFile(f.id); refresh(); };
     f.cell = el('div', { className: 'cell' }, f.btn, x);
@@ -133,7 +138,7 @@ const pick = () => busy(sid.pickFiles());
 /* 카톡 */
 async function sendKakao() {
   const r = await sid.kakao();
-  if (!r.ok) { addLog({ time: new Date().toTimeString().slice(0, 8), tag: '오류', text: r.reason }); stage('done'); return; }
+  if (!r.ok) { addLog({ tag: '오류', text: r.reason }); stage('done'); return; }
   $('#sentMsg').textContent = `영상 ${r.count ?? st.files.length}개를 복사했습니다. ${r.opened ? '카톡 창을 열었습니다.' : '카톡을 직접 열어 주세요.'}`;
   stage('sent'); paint();
 }
@@ -202,7 +207,7 @@ const ask = (on) => { $('#askBtns').hidden = !on; $('#runBtns').hidden = on; };
     sid.start({ ids: st.files.map((f) => f.id), preset: st.set.preset, mode: st.set.mode });
   };
   $('#stop').onclick = () => ask(true); $('#keep').onclick = () => ask(false); $('#stopYes').onclick = () => sid.cancel();
-  $$('.savelog').forEach((b) => { b.onclick = () => sid.saveLog(st.logs.join('\n')); }); $$('.again').forEach((b) => { b.onclick = reset; });
+  $$('.savelog').forEach((b) => { b.onclick = () => { const d = new Date(), z = (n) => String(n).padStart(2, '0'); sid.saveLog(`SID Encoder 로그 ${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}${z(d.getMinutes())}.txt`, st.logs.join('\n')); }; }); $$('.again').forEach((b) => { b.onclick = reset; });
   $('#openDir').onclick = $('#openDir2').onclick = () => sid.openOut();
   $('#kakao').onclick = $('#kakao2').onclick = sendKakao; $('#showLog').onclick = () => { stage('done'); paint(); };
   $('#pickDir').onclick = async () => { st.set = await sid.pickDir(); paint(); };
@@ -212,10 +217,13 @@ const ask = (on) => { $('#askBtns').hidden = !on; $('#runBtns').hidden = on; };
   $('#optNotify').checked = st.set.notify; $('#optNotify').onchange = (e) => sid.setSetting('notify', e.target.checked);
   $('#optGpu').checked = st.set.gpu; $('#optGpu').onchange = (e) => sid.setSetting('gpu', e.target.checked);
   $('#optFps').value = st.set.fps; $('#optFps').onchange = (e) => sid.setSetting('fps', Number(e.target.value));
-  addEventListener('dragover', (e) => { e.preventDefault(); if (stage() === 'ready' && document.body.dataset.view === 'main' && e.dataTransfer.types.includes('Files')) document.body.classList.add('dragover'); else e.dataTransfer.dropEffect = 'none'; });
-  addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.body.classList.remove('dragover'); });
-  addEventListener('drop', (e) => { e.preventDefault(); document.body.classList.remove('dragover'); if (stage() === 'ready' && e.dataTransfer.files.length) busy(sid.addFiles(e.dataTransfer.files)); });
-  sid.on('encode', onEncode); sid.on('update', onUpdate); sid.on('added', added);
+  const canDrop = () => stage() === 'ready' && document.body.dataset.view === 'main';
+  sid.on('tauri://drag-enter', (d) => document.body.classList.toggle('dragover', canDrop() && !!d.paths?.length));
+  sid.on('tauri://drag-leave', () => document.body.classList.remove('dragover'));
+  sid.on('tauri://drag-drop', (d) => { document.body.classList.remove('dragover'); if (canDrop() && d.paths?.length) busy(sid.addFiles(d.paths)); });
+  addEventListener('contextmenu', (e) => { if (!e.target.closest('#log, .msg')) e.preventDefault(); });
+  addEventListener('keydown', (e) => { if (e.key === 'F5' || (e.ctrlKey && 'rRpP'.includes(e.key))) e.preventDefault(); });
+  sid.on('encode', onEncode); sid.on('update', onUpdate);
   paint(); paintUpdate();
-  window.__ready = true;
+  if (i.selftest) { window.__added = added; document.body.append(el('script', { src: 'selftest.js' })); }
 })();

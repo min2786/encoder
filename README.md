@@ -24,11 +24,13 @@
 
 ## 개발
 
+Tauri 2(Rust) + FFmpeg. `core`는 인코딩 엔진, `src-tauri`는 프로그램, `ui`는 화면입니다.
+
 ```
 npm ci
-npm run ffmpeg   # 윈도우용 FFmpeg 받기
-npm start
-npm test
+npm run ffmpeg                    # 윈도우용 FFmpeg 받기
+npx tauri dev
+cargo test -p sid-encoder-core
 ```
 
-FFmpeg는 GPL 라이선스로 함께 배포됩니다. 자세한 내용은 설치 폴더의 `resources/ffmpeg`에 있습니다.
+FFmpeg는 GPL 라이선스로 함께 배포됩니다. 자세한 내용은 설치 폴더의 `ffmpeg`에 있습니다.
