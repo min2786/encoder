@@ -46,6 +46,7 @@
       $('#sendMsg').textContent = '';
       $('#send').click();
       await until('전송 ' + n, () => $('#sendMsg').textContent.includes('보냈습니다') || $('#sendMsg').className === 'bad', 60000);
+      if ($('#sendMsg').className === 'bad') await shot('9-kakao-error');
       if ($('#sendMsg').className === 'bad') throw new Error(n + ': ' + $('#sendMsg').textContent);
       await wait(800);
     }

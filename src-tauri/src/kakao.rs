@@ -109,14 +109,14 @@ mod imp {
     fn by_dialog(h: HWND, room: &Room, files: &[PathBuf]) -> Result<bool, String> {
         let p = pid(h);
         let before = dialogs(p);
-        if !front(h) { return Ok(false); }
+        if !front(h) { return Err("채팅방을 앞으로 가져오지 못했습니다. 채팅방을 한 번 클릭한 뒤 다시 시도해 주세요".into()); }
         focus_editor(h);
         sleep(Duration::from_millis(250));
         if unsafe { GetForegroundWindow() } != h || text(h) != room.title { return Err("다른 창이 앞으로 나와 보내지 않았습니다".into()); }
-        if !keys(&[(VK_CONTROL, false), (0x54, false), (0x54, true), (VK_CONTROL, true)]) { return Ok(false); }
+        if !keys(&[(VK_CONTROL, false), (0x54, false), (0x54, true), (VK_CONTROL, true)]) { return Err("카톡이 키 입력을 받지 않습니다. 카톡이 관리자 권한으로 실행 중인지 확인해 주세요".into()); }
         let mut d: HWND = ptr::null_mut();
         let mut edit: HWND = ptr::null_mut();
-        let found = wait(3500, || {
+        let found = wait(12000, || {
             for w in dialogs(p).into_iter().filter(|w| !before.contains(w)) {
                 let mut kids: Vec<HWND> = vec![];
                 unsafe { EnumChildWindows(w, Some(collect), &mut kids as *mut _ as LPARAM) };
