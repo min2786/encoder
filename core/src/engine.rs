@@ -427,7 +427,7 @@ pub fn encode(info: &Info, o: &Opt, cancel: &AtomicBool, log: &dyn Fn(&str, &str
                 "frame" => frame = v.parse().unwrap_or(frame),
                 "out_time_us" => us = v.parse().unwrap_or(us),
                 "total_size" => bytes = v.parse().unwrap_or(bytes),
-                "speed" => speed = number(v).unwrap_or(speed),
+                "speed" => speed = number(v).map_or(speed, |x| (x * 100.0).round() / 100.0),
                 "progress" => {
                     let p = if frames > 0 { frame as f64 / frames as f64 } else if info.duration > 0.0 { us / 1e6 / info.duration } else { 0.0 }.clamp(0.0, 1.0);
                     let p = p.clamp(0.0, 1.0);
