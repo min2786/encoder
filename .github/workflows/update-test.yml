@@ -1,0 +1,29 @@
+name: 업데이트 시험
+on:
+  workflow_dispatch:
+    inputs:
+      from: { description: 이전 버전 태그, required: true }
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - shell: pwsh
+        env: { GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}' }
+        run: |
+          gh release download ${{ inputs.from }} -p SID-Encoder-Setup.exe -D prev
+          Start-Process -Wait prev\SID-Encoder-Setup.exe -ArgumentList '/S'
+          $exe = "$env:LOCALAPPDATA\SID Encoder\sid-encoder.exe"
+          (Get-Item $exe).VersionInfo | Format-List ProductVersion, FileVersion
+          Start-Process $exe -ArgumentList '--update-now'
+          New-Item -ItemType Directory shots | Out-Null
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          foreach ($i in 1..18) {
+            Start-Sleep 5
+            $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $img = New-Object Drawing.Bitmap $b.Width, $b.Height
+            [Drawing.Graphics]::FromImage($img).CopyFromScreen(0, 0, 0, 0, $img.Size); $img.Save("$PWD\shots\$('{0:d2}' -f $i).png")
+            "$i : ver=$((Get-Item $exe -ErrorAction SilentlyContinue).VersionInfo.ProductVersion) procs=$((Get-Process | Where-Object Name -match 'sid|setup' | ForEach-Object { $_.Name + '/' + $_.MainWindowTitle }) -join ', ') dl=$((Get-ChildItem $env:TEMP\sid-encoder-update -ErrorAction SilentlyContinue).Length)"
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: shots, path: shots }
