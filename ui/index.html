@@ -43,22 +43,22 @@
 
   <section class="panel only-log" aria-label="작업 상황">
     <div class="loghead"><h1 id="logTitle"></h1><span id="big" aria-live="off"></span></div>
+    <div class="pbar" role="progressbar" aria-label="전체 진행률" aria-valuemin="0" aria-valuemax="100"><i></i></div>
     <div id="stats" class="stats"></div>
     <div id="log" role="log" aria-label="상세 로그, 최신순" tabindex="0"></div>
     <div id="runBtns" class="row"><button class="quiet savelog">로그 저장</button><button id="stop" class="quiet">인코딩 멈추기</button></div>
     <div id="askBtns" hidden><p>멈추면 지금 영상은 저장되지 않습니다.</p><div class="row"><button id="keep" class="quiet">계속 인코딩</button><button id="stopYes" class="quiet">인코딩 멈추기</button></div></div>
-    <div id="doneBtns"><div class="row"><button class="quiet savelog">로그 저장</button><button class="quiet again">새로 인코딩</button><button id="openDir2" class="quiet">저장 폴더</button></div>
-      <button id="kakao" class="primary kakao"><img src="assets/kakaotalk.png" alt="">카톡으로 보내기</button>
-      <button id="openDir" class="primary">저장 폴더 열기</button></div>
+    <div id="doneBtns"><div class="row"><button class="quiet savelog">로그 저장</button><button class="quiet again">새로 인코딩</button></div>
+      <div class="row last"><button id="openDir" class="primary openDir">폴더 열기</button><button id="kakao" class="primary kakao"><img src="assets/kakaotalk.png" alt="">카톡으로 보내기</button></div></div>
   </section>
 
   <section class="panel only-sent" aria-label="카톡으로 보내기">
-    <h1>채팅방에 붙여넣으세요</h1>
-    <p id="sentMsg"></p>
-    <div class="keys"><kbd>Ctrl</kbd>+<kbd>V</kbd></div>
-    <p>받는 사람을 확인한 뒤 카톡에서 전송하세요.</p>
-    <div class="foot"><div class="row"><button id="showLog" class="quiet">상세 로그</button><button class="quiet again">새로 인코딩</button></div>
-      <button id="kakao2" class="primary kakao"><img src="assets/kakaotalk.png" alt="">다시 복사하고 카톡 열기</button></div>
+    <h1>보낼 채팅방을 고르세요</h1>
+    <div id="rooms" role="radiogroup" aria-label="열려 있는 채팅방"></div>
+    <div id="noRooms"><b>열려 있는 채팅방이 없습니다</b><span>카톡에서 보낼 채팅방을 열면 여기에 나타납니다.</span><button id="kakaoOpen" class="quiet">카톡 열기</button></div>
+    <p id="sendMsg" role="status"></p>
+    <div class="row"><button id="showLog" class="quiet">돌아가기</button><button class="quiet openDir">폴더 열기</button></div>
+    <button id="send" class="primary kakao" disabled><img src="assets/kakaotalk.png" alt=""><span>채팅방을 고르세요</span></button>
   </section>
 </main>
 

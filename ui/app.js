@@ -31,7 +31,7 @@ function buildPresets() {
     input.onchange = () => { st.set.preset = id; sid.setSetting('preset', id); paint(); };
     const ico = id === 'kakao' ? el('img', { className: 'ico', src: 'assets/kakaotalk.png', alt: '' }) : el('span', { className: 'ico' }, svg(ICON[id]));
     const title = el('b'); if (id === 'mail') title.append(el('img', { src: 'assets/naver.png', alt: '네이버' })); title.append(name);
-    const box = el('div', { className: 'preset' + (id === 'std' ? ' gap' : '') }, el('label', {}, input, ico, el('span', { className: 'txt' }, title, el('small', { textContent: desc })), el('span', { className: 'sz' })));
+    const box = el('div', { className: 'preset' }, el('label', {}, input, ico, el('span', { className: 'txt' }, title, el('small', { textContent: desc })), el('span', { className: 'sz' })));
     box.dataset.id = id;
     if (id === 'kakao') {
       const m = el('div', { className: 'modes' }); m.setAttribute('role', 'radiogroup'); m.setAttribute('aria-label', '카톡 전송 방식');
@@ -94,6 +94,7 @@ function paint() {
     $('#leftNote').textContent = f.ok ? '위 영상을 잡아 채팅방이나 메일로 끌어다 놓을 수 있습니다.' : '오른쪽 로그에서 이유를 확인하세요.';
     $('#kakao').disabled = $('#openDir').disabled = !f.ok;
   }
+  const all = run ? (st.prog?.overall ?? 0) * 100 : 100; $('.pbar i').style.width = all + '%'; $('.pbar').setAttribute('aria-valuenow', Math.floor(all));
   document.body.dataset.kakao = set.preset === 'kakao' ? 'yes' : 'no';
 }
 function stats(list) {
@@ -135,12 +136,44 @@ async function refresh() { st.est = await sid.estimate(st.files.map((f) => f.id)
 const busy = async (p) => { $('#msg').textContent = '파일을 읽는 중입니다'; try { await added(await p); } catch (e) { $('#msg').textContent = '파일을 읽지 못했습니다'; } };
 const pick = () => busy(sid.pickFiles());
 
-/* 카톡 */
+/* 카톡: 열려 있는 채팅방을 고르고, 방 이름이 적힌 버튼을 눌러야 보냄 */
+const kk = { rooms: [], pick: null, busy: false, timer: null };
+async function openKakao() {
+  kk.pick = null; kk.rooms = []; $('#sendMsg').textContent = ''; stage('sent'); paint(); paintRooms();
+  clearInterval(kk.timer);
+  const look = async () => {
+    if (stage() !== 'sent') { clearInterval(kk.timer); return; }
+    if (kk.busy) return;
+    const list = await sid.kakaoRooms();
+    if (JSON.stringify(list) === JSON.stringify(kk.rooms)) return;
+    kk.rooms = list;
+    if (kk.pick && !list.some((r) => r.id === kk.pick.id && r.title === kk.pick.title)) kk.pick = null;
+    paintRooms();
+  };
+  kk.timer = setInterval(look, 1500); look();
+}
+function paintRooms() {
+  $('#rooms').hidden = !kk.rooms.length; $('#noRooms').hidden = !!kk.rooms.length;
+  $('#rooms').replaceChildren(...kk.rooms.map((r) => {
+    const i = el('input', { type: 'radio', name: 'room', checked: kk.pick?.id === r.id, disabled: kk.busy });
+    i.onchange = () => { kk.pick = r; $('#sendMsg').textContent = ''; paintSend(); };
+    return el('label', { title: r.title }, i, el('span', { textContent: r.title }));
+  }));
+  paintSend();
+}
+function paintSend() {
+  const n = st.files.filter((f) => f.out).length;
+  $('#send').disabled = !kk.pick || kk.busy;
+  $('#send span').textContent = kk.busy ? '보내는 중' : kk.pick ? `${kk.pick.title}에 영상 ${n}개 보내기` : '채팅방을 고르세요';
+}
 async function sendKakao() {
-  const r = await sid.kakao();
-  if (!r.ok) { addLog({ tag: '오류', text: r.reason }); stage('done'); return; }
-  $('#sentMsg').textContent = `영상 ${r.count ?? st.files.length}개를 복사했습니다. ${r.opened ? '카톡 창을 열었습니다.' : '카톡을 직접 열어 주세요.'}`;
-  stage('sent'); paint();
+  if (!kk.pick || kk.busy) return;
+  const room = kk.pick; let msg, bad = false;
+  kk.busy = true; $('#sendMsg').textContent = '보내는 동안 마우스와 키보드를 잠시 쓰지 마세요.'; $('#sendMsg').className = ''; paintRooms();
+  try { const n = await sid.kakaoSend({ id: room.id, title: room.title }); msg = `${room.title}에 영상 ${n}개를 보냈습니다. 채팅방에서 확인하세요.`; addLog({ tag: '전송', text: msg }); }
+  catch (e) { msg = String(e); bad = true; addLog({ tag: '오류', text: '카톡 전송: ' + msg }); }
+  kk.busy = false; kk.pick = null; // 같은 방에 두 번 보내지 않도록 선택을 푼다
+  $('#sendMsg').textContent = msg; $('#sendMsg').className = bad ? 'bad' : ''; paintRooms();
 }
 
 /* 업데이트 */
@@ -208,8 +241,8 @@ const ask = (on) => { $('#askBtns').hidden = !on; $('#runBtns').hidden = on; };
   };
   $('#stop').onclick = () => ask(true); $('#keep').onclick = () => ask(false); $('#stopYes').onclick = () => sid.cancel();
   $$('.savelog').forEach((b) => { b.onclick = () => { const d = new Date(), z = (n) => String(n).padStart(2, '0'); sid.saveLog(`SID Encoder 로그 ${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}${z(d.getMinutes())}.txt`, st.logs.join('\n')); }; }); $$('.again').forEach((b) => { b.onclick = reset; });
-  $('#openDir').onclick = $('#openDir2').onclick = () => sid.openOut();
-  $('#kakao').onclick = $('#kakao2').onclick = sendKakao; $('#showLog').onclick = () => { stage('done'); paint(); };
+  $$('.openDir').forEach((b) => { b.onclick = () => sid.openOut(); });
+  $('#kakao').onclick = openKakao; $('#send').onclick = sendKakao; $('#kakaoOpen').onclick = async () => { if (!(await sid.kakaoOpen())) { $('#sendMsg').textContent = '카톡을 찾지 못했습니다. 직접 열어 주세요.'; $('#sendMsg').className = 'bad'; } }; $('#showLog').onclick = () => { stage('done'); paint(); };
   $('#pickDir').onclick = async () => { st.set = await sid.pickDir(); paint(); };
   $('#dir').onchange = (e) => { st.set.useDir = e.target.value === 'custom'; sid.setSetting('useDir', st.set.useDir); paint(); };
   $('#settings').onclick = $('#newver').onclick = () => view('update'); $('#back').onclick = () => view('main');

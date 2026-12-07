@@ -51,12 +51,19 @@ jobs:
           "설치 용량: {0:N0}MB" -f ((Get-ChildItem $dir -Recurse | Measure-Object Length -Sum).Sum / 1MB)
           Get-ChildItem ([Environment]::GetFolderPath('Desktop')), "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Filter '*SID*' -Recurse | ForEach-Object FullName
           New-Item -ItemType Directory -Force selftest | Out-Null
+          New-Item -ItemType Directory -Force fake | Out-Null
+          & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /codepage:65001 /target:winexe /out:fake\KakaoTalk.exe /r:System.Windows.Forms.dll test\FakeKakao.cs
+          $k = Start-Process -PassThru fake\KakaoTalk.exe -ArgumentList "$PWD\selftest\kakao.log"
           $p = Start-Process -PassThru $exe -ArgumentList "--selftest=$PWD\selftest"
           Start-Sleep 8
           "메모리(대기 중): {0:N0}MB" -f ((Get-Process sid-encoder, msedgewebview2 -ErrorAction SilentlyContinue | Measure-Object WorkingSet64 -Sum).Sum / 1MB)
           if (-not $p.WaitForExit(600000)) { $p.Kill(); throw '자체 점검 시간 초과' }
           Get-Content selftest\result.json -Encoding utf8
           $r = Get-Content selftest\result.json -Raw -Encoding utf8 | ConvertFrom-Json
+          $k.Kill()
+          $sent = @(Get-Content selftest\kakao.log -Encoding utf8 -ErrorAction SilentlyContinue)
+          "가짜 카톡이 받은 것:"; $sent
+          if ($sent.Count -ne 1 -or -not $sent[0].StartsWith('테스트 거래처=') -or $sent[0].Split('|').Count -ne 2) { throw '카톡 전송 점검 실패' }
           if (-not $r.ok -or $r.outputs -ne 2 -or $r.version -ne $env:VERSION) { throw '자체 점검 실패' }
       - uses: actions/upload-artifact@v4
         if: always()
