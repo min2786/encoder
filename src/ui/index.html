@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'">
+<title>SID Encoder</title>
+<link rel="stylesheet" href="../../node_modules/@fontsource/ibm-plex-sans-kr/400.css">
+<link rel="stylesheet" href="../../node_modules/@fontsource/ibm-plex-sans-kr/500.css">
+<link rel="stylesheet" href="../../node_modules/@fontsource/ibm-plex-sans-kr/600.css">
+<link rel="stylesheet" href="../../node_modules/@fontsource/ibm-plex-sans-kr/700.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-stage="ready" data-view="main">
+<header>
+  <div class="brand"><img src="../../assets/sid-logo.png" alt="SID"><span>Encoder</span></div>
+  <nav>
+    <button id="newver" class="link" hidden><span class="pill"></span></button>
+    <button id="settings" class="link">설정</button>
+    <button id="back" class="link">인코딩으로 돌아가기</button>
+  </nav>
+</header>
+
+<main id="main">
+  <section class="left" aria-label="영상">
+    <div id="hero" class="hero">
+      <img id="heroBase" alt=""><img id="heroTop" alt=""><div id="wipe" aria-hidden="true"></div>
+      <button id="drop" class="drop"><b>영상이나 폴더를 끌어다 놓으세요</b><span>눌러서 파일을 고를 수도 있습니다</span></button>
+    </div>
+    <div class="caption"><span id="heroName"></span><span id="heroInfo"></span></div>
+    <div id="strip" class="strip"></div>
+    <div class="bottom">
+      <div class="folder only-ready"><label for="dir">저장 폴더</label>
+        <select id="dir"><option value="same">원본과 같은 폴더</option><option value="custom" hidden></option></select>
+        <button id="pickDir" class="quiet">폴더 선택</button></div>
+      <p id="leftNote" class="note"></p>
+    </div>
+  </section>
+
+  <section class="panel only-ready" aria-label="용도">
+    <div id="presets" role="radiogroup" aria-label="용도"></div>
+    <div class="foot">
+      <p id="msg" class="msg" role="status"></p>
+      <div class="total"><span id="before"></span><b id="after"></b></div>
+      <button id="start" class="primary" disabled>인코딩 시작</button>
+    </div>
+  </section>
+
+  <section class="panel only-log" aria-label="작업 상황">
+    <div class="loghead"><h1 id="logTitle"></h1><span id="big" aria-live="off"></span></div>
+    <div id="stats" class="stats"></div>
+    <div id="log" role="log" aria-label="상세 로그, 최신순" tabindex="0"></div>
+    <div id="runBtns" class="row"><button class="quiet savelog">로그 저장</button><button id="stop" class="quiet">인코딩 멈추기</button></div>
+    <div id="askBtns" hidden><p>멈추면 지금 영상은 저장되지 않습니다.</p><div class="row"><button id="keep" class="quiet">계속 인코딩</button><button id="stopYes" class="quiet">인코딩 멈추기</button></div></div>
+    <div id="doneBtns"><div class="row"><button class="quiet savelog">로그 저장</button><button class="quiet again">새로 인코딩</button><button id="openDir2" class="quiet">저장 폴더</button></div>
+      <button id="kakao" class="primary kakao"><img src="../../assets/kakaotalk.png" alt="">카톡으로 보내기</button>
+      <button id="openDir" class="primary">저장 폴더 열기</button></div>
+  </section>
+
+  <section class="panel only-sent" aria-label="카톡으로 보내기">
+    <h1>채팅방에 붙여넣으세요</h1>
+    <p id="sentMsg"></p>
+    <div class="keys"><kbd>Ctrl</kbd>+<kbd>V</kbd></div>
+    <p>받는 사람을 확인한 뒤 카톡에서 전송하세요.</p>
+    <div class="foot"><div class="row"><button id="showLog" class="quiet">상세 로그</button><button class="quiet again">새로 인코딩</button></div>
+      <button id="kakao2" class="primary kakao"><img src="../../assets/kakaotalk.png" alt="">다시 복사하고 카톡 열기</button></div>
+  </section>
+</main>
+
+<main id="update">
+  <div class="mark" aria-hidden="true"><img src="../../assets/sid-mark.png" class="off" alt=""><img src="../../assets/sid-mark.png" id="grow" alt=""></div>
+  <section class="panel show" aria-label="설정과 업데이트">
+    <div id="uBig" class="ubig"></div><div id="uLabel" class="ulabel"></div>
+    <h1 id="uTitle"></h1><p id="uDesc"></p>
+    <div id="uNotes" class="card" hidden><h2>바뀐 점</h2><ul></ul></div>
+    <div id="uBar" hidden><div class="bar"><i></i></div><ol id="uSteps" class="card"></ol></div>
+    <div class="foot">
+      <div id="uOpts">
+        <label class="opt"><input id="optNotify" type="checkbox">새 버전이 나오면 알림 받기</label>
+        <label class="opt"><input id="optGpu" type="checkbox">엔비디아 그래픽카드로 빠르게 인코딩</label>
+        <label class="opt" for="optFps">이미지 묶음 프레임 속도<select id="optFps"><option>24</option><option>25</option><option>30</option><option>60</option></select></label>
+      </div>
+      <button id="uBtn" class="primary"></button>
+    </div>
+  </section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

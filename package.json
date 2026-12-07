@@ -1,0 +1,66 @@
+{
+  "name": "sid-encoder",
+  "productName": "SID Encoder",
+  "version": "1.0.0",
+  "private": true,
+  "description": "SID 영상 인코더",
+  "author": "SID",
+  "main": "src/main.js",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/min2786/encoder.git"
+  },
+  "scripts": {
+    "ffmpeg": "node scripts/get-ffmpeg.mjs",
+    "start": "electron .",
+    "test": "node --test test/engine.test.js",
+    "dist": "electron-builder --win --x64 --publish never"
+  },
+  "build": {
+    "appId": "kr.sid.encoder",
+    "productName": "SID Encoder",
+    "files": [
+      "src/**",
+      "assets/**",
+      "package.json",
+      "!node_modules/@fontsource/**",
+      "node_modules/@fontsource/ibm-plex-sans-kr/{400,500,600,700}.css",
+      "node_modules/@fontsource/ibm-plex-sans-kr/files/*-{400,500,600,700}-normal.woff2"
+    ],
+    "extraResources": [
+      {
+        "from": "vendor/ffmpeg",
+        "to": "ffmpeg"
+      }
+    ],
+    "electronLanguages": [
+      "ko",
+      "en-US"
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "artifactName": "SID-Encoder-Setup.${ext}",
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "shortcutName": "SID Encoder",
+      "runAfterFinish": true
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "min2786",
+      "repo": "encoder"
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0"
+  },
+  "dependencies": {
+    "@fontsource/ibm-plex-sans-kr": "^5.3.1",
+    "electron-updater": "^6.8.11"
+  }
+}
