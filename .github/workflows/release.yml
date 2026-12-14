@@ -53,7 +53,7 @@ jobs:
       - name: 고급 코덱 팩 준비
         run: node scripts/get-ffmpeg.mjs vendor/pack && node scripts/addon-pack.mjs vendor/pack dist-addons
       - name: 인코딩 테스트
-        env: { SID_TEST_PACK: vendor/pack }
+        env: { SID_TEST_PACK: "${{ github.workspace }}/vendor/pack" }
         run: cargo test -p sid-encoder-core
       - name: 설치 파일 만들기
         run: |
