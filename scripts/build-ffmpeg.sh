@@ -33,6 +33,9 @@ if [ ! -f $P/lib/libvmaf.a ]; then
   meson setup vmaf/b vmaf/libvmaf --cross-file cross.txt --prefix=$P --libdir=lib --buildtype=release --default-library=static -Dbuilt_in_models=true -Denable_tests=false -Denable_docs=false -Denable_float=false >/dev/null
   ninja -C vmaf/b install >/dev/null
 fi
+# libvmaf에는 C++ 코드가 있어 정적 연결 때 C++ 런타임이 필요
+V=$P/lib/pkgconfig/libvmaf.pc
+if ! grep -q -- '-lstdc++' $V; then if grep -q '^Libs.private:' $V; then sed -i 's/^Libs.private:.*/& -lstdc++/' $V; else echo 'Libs.private: -lstdc++' >> $V; fi; fi
 
 get https://ffmpeg.org/releases/ffmpeg-$FFMPEG.tar.xz ffmpeg J
 cd ffmpeg
