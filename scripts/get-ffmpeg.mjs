@@ -1,4 +1,5 @@
-// 윈도우용 FFmpeg(GPL, 공유 빌드)를 받아 체크섬을 확인하고 vendor/ffmpeg 에 풉니다.
+// 윈도우용 FFmpeg(GPL, 공유 빌드)를 받아 체크섬을 확인하고 풉니다. 고급 코덱 팩으로 씁니다.
+// 사용: node scripts/get-ffmpeg.mjs vendor/pack
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -27,7 +28,7 @@ const hash = createHash('sha256');
 await pipeline(fs.createReadStream(zip), hash);
 if (hash.digest('hex') !== sha) throw new Error('FFmpeg 체크섬이 다릅니다');
 
-const tmp = path.join('vendor', 'unzip'), out = path.join('vendor', 'ffmpeg');
+const tmp = path.join('vendor', 'unzip'), out = process.argv[2] ?? path.join('vendor', 'pack');
 for (const d of [tmp, out]) fs.rmSync(d, { recursive: true, force: true });
 fs.mkdirSync(tmp); fs.mkdirSync(out);
 if (process.platform === 'win32') execFileSync(path.join(process.env.SystemRoot, 'System32', 'tar.exe'), ['-xf', zip, '-C', tmp]);

@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 use sid_encoder_core::engine::{self, Info};
-use sid_encoder_core::{presets, update};
+use sid_encoder_core::{addons, presets, update};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -81,6 +81,8 @@ struct App {
     installer: Mutex<Option<PathBuf>>,
     told: Mutex<String>,
     selftest: Option<PathBuf>,
+    /// 추가 기능을 받는 중이면 그 id
+    getting: Mutex<Option<String>>,
 }
 type S<'a> = State<'a, App>;
 
@@ -115,7 +117,7 @@ fn set_setting(app: AppHandle, st: S, key: String, value: Value) {
 
 fn add(st: &App, paths: &[PathBuf]) -> Value {
     let fps = st.settings.lock().unwrap().fps;
-    let (items, errors) = engine::collect(paths, fps);
+    let (items, errors, need) = engine::collect_all(paths, fps);
     let mut added = vec![];
     for i in items {
         let id = {
@@ -128,7 +130,8 @@ fn add(st: &App, paths: &[PathBuf]) -> Value {
         };
         added.push(json!({ "id": id, "name": i.name, "size": i.size, "duration": i.duration, "audio": i.audio.is_some(), "w": i.w, "h": i.h, "thumb": engine::thumbnail(&i, 960) }));
     }
-    json!({ "added": added, "errors": errors })
+    // need: 고급 코덱 팩을 받으면 읽을 수도 있는 파일
+    json!({ "added": added, "errors": errors, "need": need })
 }
 #[tauri::command(async)]
 fn add_files(st: S, paths: Vec<PathBuf>) -> Value { add(&st, &paths) }
@@ -355,6 +358,68 @@ fn restart(app: AppHandle, st: S) {
     }
 }
 
+/* 추가 기능 */
+const PACK: &str = "codecs";
+fn addon_root(app: &AppHandle) -> Option<PathBuf> { app.path().app_local_data_dir().ok().map(|d| d.join("addons")) }
+fn addon_url(app: &AppHandle) -> Option<String> { app.state::<App>().selftest.as_ref().and(std::env::var("SID_ADDONS_URL").ok()) }
+fn use_pack(app: &AppHandle) {
+    let d = addon_root(app).map(|r| r.join(PACK)).filter(|d| d.join(format!("ffmpeg{}", std::env::consts::EXE_SUFFIX)).is_file());
+    engine::set_pack_dir(d);
+}
+/// 설치된 것과 받을 수 있는 것
+#[tauri::command(async)]
+fn addons(app: AppHandle) -> Value {
+    let Some(root) = addon_root(&app) else { return json!({ "list": [], "error": "" }) };
+    let (online, error) = match addons::list(addon_url(&app).as_deref()) { Ok(l) => (l, ""), Err(_) => (vec![], "추가 기능 목록을 받지 못했습니다. 인터넷 연결을 확인해 주세요.") };
+    // 인터넷이 안 될 때도 설치된 것은 보여 줌
+    let mut list: Vec<addons::Addon> = online;
+    for e in std::fs::read_dir(&root).into_iter().flatten().flatten() {
+        if let Ok(a) = std::fs::read_to_string(e.path().join("info.json")).map_err(|_| ()).and_then(|t| serde_json::from_str::<addons::Addon>(&t).map_err(|_| ())) {
+            if !list.iter().any(|x| x.id == a.id) { list.push(a); }
+        }
+    }
+    let getting = app.state::<App>().getting.lock().unwrap().clone();
+    let list: Vec<Value> = list.iter().map(|a| {
+        let have = addons::installed(&root, &a.id);
+        json!({ "id": a.id, "name": a.name, "desc": a.desc, "size": a.size, "version": a.version, "installed": have.is_some(),
+            "old": have.as_ref().is_some_and(|v| v != &a.version), "used": addons::folder_size(&root.join(&a.id)), "getting": getting.as_deref() == Some(&a.id) })
+    }).collect();
+    json!({ "list": list, "error": error })
+}
+#[tauri::command(async)]
+fn install_addon(app: AppHandle, id: String) -> Result<(), String> {
+    let st = app.state::<App>();
+    if st.job.lock().unwrap().is_some() { return Err("인코딩이 끝난 뒤 받을 수 있습니다".into()); }
+    { let mut g = st.getting.lock().unwrap(); if g.is_some() { return Err("이미 받는 중입니다".into()); } *g = Some(id.clone()); }
+    let res = (|| {
+        let root = addon_root(&app).ok_or("저장할 곳을 찾지 못했습니다")?;
+        let a = addons::list(addon_url(&app).as_deref())?.into_iter().find(|a| a.id == id).ok_or("추가 기능을 찾지 못했습니다")?;
+        if a.id == PACK { engine::set_pack_dir(None); }
+        let last = Mutex::new(Instant::now());
+        let _ = app.emit("addon", json!({ "id": id, "got": 0, "size": a.size }));
+        let d = addons::install(&a, &root, &|got| {
+            let mut l = last.lock().unwrap();
+            if l.elapsed() > Duration::from_millis(120) { *l = Instant::now(); let _ = app.emit("addon", json!({ "id": a.id, "got": got, "size": a.size })); }
+        })?;
+        let _ = std::fs::write(d.join("info.json"), serde_json::to_string(&a).unwrap_or_default());
+        Ok::<(), String>(())
+    })();
+    use_pack(&app);
+    *st.getting.lock().unwrap() = None;
+    let _ = app.emit("addon", json!({ "id": id, "done": true, "error": res.as_ref().err().map(|e| format!("받지 못했습니다. 잠시 뒤 다시 시도해 주세요. ({e})")) }));
+    res
+}
+#[tauri::command(async)]
+fn remove_addon(app: AppHandle, id: String) -> Result<(), String> {
+    let st = app.state::<App>();
+    if st.job.lock().unwrap().is_some() || st.getting.lock().unwrap().is_some() { return Err("작업이 끝난 뒤 지울 수 있습니다".into()); }
+    let root = addon_root(&app).ok_or("")?;
+    if id == PACK { engine::set_pack_dir(None); }
+    let r = addons::remove(&root, &id);
+    use_pack(&app);
+    r
+}
+
 /* 설치본 자체 점검 (자동 배포 때만 사용) */
 #[tauri::command(async)]
 fn selftest_prepare(st: S) -> Result<Value, String> {
@@ -365,6 +430,8 @@ fn selftest_prepare(st: S) -> Result<Value, String> {
     engine::ffmpeg(&["-v", "error", "-y", "-f", "lavfi", "-i", "mandelbrot=s=1920x1080:r=30", "-t", "2", "-c:v", "prores_ks", &f[1]]).map_err(e)?;
     Ok(add(&st, &f.iter().map(PathBuf::from).collect::<Vec<_>>()))
 }
+#[tauri::command]
+fn selftest_sample(st: S) -> Option<String> { st.selftest.as_ref().and(std::env::var("SID_PACK_SAMPLE").ok()) }
 #[tauri::command(async)]
 fn selftest_shot(app: AppHandle, st: S, name: String) {
     let Some(d) = st.selftest.clone() else { return };
@@ -397,7 +464,7 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .manage(App { update: Mutex::new(json!({ "stage": "idle" })), selftest: selftest.clone(), ..Default::default() })
-        .invoke_handler(tauri::generate_handler![init, set_setting, add_files, pick_files, remove_file, pick_dir, pick_folder, pick_audio, pick_mark, mark_image, history, estimate, start, cancel, open_out, drag_out, save_log, check_update, install_update, restart, selftest_prepare, selftest_shot, selftest_done])
+        .invoke_handler(tauri::generate_handler![init, set_setting, add_files, pick_files, remove_file, pick_dir, pick_folder, pick_audio, pick_mark, mark_image, history, estimate, start, cancel, open_out, drag_out, save_log, check_update, install_update, restart, addons, install_addon, remove_addon, selftest_prepare, selftest_sample, selftest_shot, selftest_done])
         .setup(move |app| {
             let h = app.handle().clone();
             if cfg!(windows) {
@@ -405,6 +472,8 @@ fn main() {
                 let dev = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("vendor").join("ffmpeg");
                 if let Some(d) = [bundled, dev].into_iter().find(|d| d.exists()) { engine::set_bin_dir(d); }
             }
+            if let Some(r) = addon_root(&h) { addons::tidy(&r); }
+            use_pack(&h);
             if selftest.is_none() {
                 if let Some(s) = settings_file(&h).and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| serde_json::from_str::<Settings>(&t).ok()) { 
                     // 지난번 소리·워터마크가 모르는 사이 들어가지 않도록 켤 때마다 끔

@@ -3,7 +3,8 @@
   "private": true,
   "version": "1.0.0",
   "scripts": {
-    "ffmpeg": "node scripts/get-ffmpeg.mjs",
+    "ffmpeg": "bash scripts/build-ffmpeg.sh .ffbuild vendor/ffmpeg",
+    "pack": "node scripts/get-ffmpeg.mjs vendor/pack && node scripts/addon-pack.mjs vendor/pack dist-addons",
     "fonts": "node scripts/fonts.mjs",
     "dev": "tauri dev",
     "dist": "tauri build"

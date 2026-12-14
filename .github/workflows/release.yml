@@ -10,7 +10,25 @@ concurrency: release
 env:
   VERSION: 1.0.${{ github.run_number }}
 jobs:
+  ffmpeg:
+    name: 가벼운 FFmpeg 빌드
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - id: cache
+        uses: actions/cache@v4
+        with: { path: ffmpeg-out, key: "ffmpeg-${{ hashFiles('scripts/build-ffmpeg.sh') }}" }
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq mingw-w64 nasm cmake meson ninja-build pkg-config xxd >/dev/null
+          bash scripts/build-ffmpeg.sh "$RUNNER_TEMP/ffb" ffmpeg-out
+      - run: ls -l ffmpeg-out && du -sh ffmpeg-out
+      - uses: actions/upload-artifact@v4
+        with: { name: ffmpeg-slim, path: ffmpeg-out }
   release:
+    needs: ffmpeg
     runs-on: windows-latest
     timeout-minutes: 90
     defaults:
@@ -24,8 +42,18 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: npm ci
-      - run: npm run ffmpeg
+      - uses: actions/download-artifact@v4
+        with: { name: ffmpeg-slim, path: vendor/ffmpeg }
+      - name: 기본 FFmpeg 확인
+        run: |
+          vendor/ffmpeg/ffmpeg.exe -hide_banner -version | head -1
+          vendor/ffmpeg/ffmpeg.exe -hide_banner -encoders | grep -E "libx264|libx265|h264_nvenc|hevc_nvenc|prores_ks"
+          vendor/ffmpeg/ffmpeg.exe -hide_banner -filters | grep -E " libvmaf | overlay "
+          du -sh vendor/ffmpeg
+      - name: 고급 코덱 팩 준비
+        run: node scripts/get-ffmpeg.mjs vendor/pack && node scripts/addon-pack.mjs vendor/pack dist-addons
       - name: 인코딩 테스트
+        env: { SID_TEST_PACK: vendor/pack }
         run: cargo test -p sid-encoder-core
       - name: 설치 파일 만들기
         run: |
@@ -37,6 +65,14 @@ jobs:
           git log -1 --pretty='- %s' > dist/notes.md
           node scripts/latest.mjs "$VERSION" dist/SID-Encoder-Setup.exe dist/notes.md > dist/latest.yml
           ls -l dist target/release/*.exe; cat dist/latest.yml
+      - name: 고급 코덱 팩 올리기 (바뀌었을 때만)
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          gh release view addons >/dev/null 2>&1 || gh release create addons --title "추가 기능" --notes "SID Encoder에서 필요할 때 내려받는 추가 기능입니다." --latest=false
+          now=$(curl -sL https://github.com/$GITHUB_REPOSITORY/releases/download/addons/addons.json | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{try{console.log(JSON.parse(s)[0].sha256)}catch{console.log('')}})")
+          new=$(node -p "require('./dist-addons/addons.json')[0].sha256")
+          if [ "$now" != "$new" ]; then gh release upload addons dist-addons/codecs.zip dist-addons/addons.json --clobber; echo "새 팩을 올렸습니다"; else echo "팩이 같아 그대로 둡니다"; fi
+          for i in $(seq 1 30); do curl -sL https://github.com/$GITHUB_REPOSITORY/releases/download/addons/addons.json | grep -q "$new" && break; sleep 10; done
       - name: 예전 버전(1.0.1) 위에 설치해서 실제로 돌려 보기
         shell: pwsh
         env: { GH_TOKEN: '${{ github.token }}' }
@@ -51,13 +87,17 @@ jobs:
           "설치 용량: {0:N0}MB" -f ((Get-ChildItem $dir -Recurse | Measure-Object Length -Sum).Sum / 1MB)
           Get-ChildItem ([Environment]::GetFolderPath('Desktop')), "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Filter '*SID*' -Recurse | ForEach-Object FullName
           New-Item -ItemType Directory -Force selftest | Out-Null
+          # 기본 기능으로 못 읽는 영상(AV1) → 자체 점검에서 팩을 받아 읽는지 확인
+          vendor\pack\ffmpeg.exe -v error -y -f lavfi -i testsrc2=s=1280x720:r=30:d=3 -c:v libsvtav1 selftest\AV1_샘플.mkv
+          $env:SID_PACK_SAMPLE = "$PWD\selftest\AV1_샘플.mkv"
           $p = Start-Process -PassThru $exe -ArgumentList "--selftest=$PWD\selftest"
           Start-Sleep 8
           "메모리(대기 중): {0:N0}MB" -f ((Get-Process sid-encoder, msedgewebview2 -ErrorAction SilentlyContinue | Measure-Object WorkingSet64 -Sum).Sum / 1MB)
           if (-not $p.WaitForExit(600000)) { $p.Kill(); throw '자체 점검 시간 초과' }
           Get-Content selftest\result.json -Encoding utf8
           $r = Get-Content selftest\result.json -Raw -Encoding utf8 | ConvertFrom-Json
-          if (-not $r.ok -or $r.outputs -ne 2 -or $r.version -ne $env:VERSION) { throw '자체 점검 실패' }
+          if (-not $r.ok -or -not $r.pack -or $r.outputs -ne 2 -or $r.version -ne $env:VERSION) { throw '자체 점검 실패' }
+          "팩 설치 후 용량: {0:N0}MB" -f ((Get-ChildItem "$env:LOCALAPPDATA\kr.sid.encoder\addons" -Recurse -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum / 1MB)
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: selftest, path: "selftest/*.png\nselftest/result.json", if-no-files-found: ignore }

@@ -4,3 +4,6 @@ selftest/
 ui/fonts/
 target/
 src-tauri/gen/
+dist/
+dist-addons/
+.ffbuild/

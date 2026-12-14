@@ -8,6 +8,7 @@ window.sid = {
   start: (ids) => invoke('start', { ids }), cancel: () => invoke('cancel'),
   history: () => invoke('history'), openOut: (id) => invoke('open_out', { id }), drag: (id) => invoke('drag_out', { id }), saveLog: (name, text) => invoke('save_log', { name, text }),
   checkUpdate: () => invoke('check_update'), installUpdate: () => invoke('install_update'), restart: () => invoke('restart'),
+  addons: () => invoke('addons'), installAddon: (id) => invoke('install_addon', { id }), removeAddon: (id) => invoke('remove_addon', { id }),
   win: (what) => window.__TAURI__.window.getCurrentWindow()[what](),
   on: (ch, fn) => listen(ch, (e) => fn(e.payload)),
 };

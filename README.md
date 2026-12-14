@@ -27,9 +27,14 @@
 
 Tauri 2(Rust) + FFmpeg. `core`는 인코딩 엔진, `src-tauri`는 프로그램, `ui`는 화면입니다.
 
+기본 설치에는 프리셋에 필요한 것만 넣은 가벼운 FFmpeg(x264, x265, VMAF, 엔비디아 NVENC)가 들어갑니다.
+기본으로 못 읽는 영상(AV1 등)을 넣으면 **추가 기능 → 고급 코덱 팩**을 받을지 묻고, 받은 뒤 그 파일에만 씁니다.
+팩은 릴리스 `addons`에 있고 설정 → 추가 기능에서 지울 수 있습니다.
+
 ```
 npm ci
-npm run ffmpeg                    # 윈도우용 FFmpeg 받기
+npm run ffmpeg                    # 가벼운 윈도우용 FFmpeg 빌드 (리눅스, mingw-w64)
+npm run pack                      # 고급 코덱 팩 만들기
 npx tauri dev
 cargo test -p sid-encoder-core
 ```

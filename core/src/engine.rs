@@ -19,7 +19,16 @@ const SSIM_MIN: f64 = 0.93;
 
 static BIN_DIR: OnceLock<PathBuf> = OnceLock::new();
 pub fn set_bin_dir(d: PathBuf) { let _ = BIN_DIR.set(d); }
+/// 추가 기능 "고급 코덱 팩"의 FFmpeg 폴더. 기본 FFmpeg가 못 읽는 파일에 씀
+static PACK: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+pub fn set_pack_dir(d: Option<PathBuf>) { *PACK.lock().unwrap() = d; }
+pub fn pack_dir() -> Option<PathBuf> { PACK.lock().unwrap().clone() }
+fn tool(dir: Option<&Path>, name: &str) -> String {
+    match dir { Some(d) => d.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)).display().to_string(), None => name.into() }
+}
+/// name이 경로이면 그대로, 아니면 기본 FFmpeg 폴더에서 찾음
 fn exe(name: &str) -> PathBuf {
+    if name.contains(['/', '\\']) { return name.into(); }
     match BIN_DIR.get() { Some(d) => d.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)), None => name.into() }
 }
 
@@ -40,13 +49,20 @@ impl Error {
 }
 type R<T> = Result<T, Error>;
 
+impl Info {
+    fn ff(&self) -> String { tool(self.tools.as_deref(), "ffmpeg") }
+    fn fp(&self) -> String { tool(self.tools.as_deref(), "ffprobe") }
+}
+
 #[derive(Clone, Debug)]
 pub struct AudioInfo { pub codec: String, pub channels: u64, pub index: u64 }
 #[derive(Clone, Debug, Default)]
 pub struct Info {
     pub seq: bool, pub path: PathBuf, pub name: String, pub input: Vec<String>, pub size: u64,
     pub w: u32, pub h: u32, pub rotated: bool, pub duration: f64, pub fps: f64, pub frames: u64, pub bitrate: f64, pub v_index: u64,
-    pub audio: Option<AudioInfo>, pub codec: String, pub pix_fmt: String, pub rgb: bool, pub alpha: bool, pub bits: u32, pub color_unknown: bool, pub hdr: bool,
+    pub audio: Option<AudioInfo>, pub codec: String,
+    /// 이 파일을 읽을 FFmpeg 폴더 (고급 코덱 팩일 때)
+    pub tools: Option<PathBuf>, pub pix_fmt: String, pub rgb: bool, pub alpha: bool, pub bits: u32, pub color_unknown: bool, pub hdr: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -125,8 +141,9 @@ pub fn ffmpeg(args: &[&str]) -> R<String> {
     run("ffmpeg", &args.iter().map(|s| s.to_string()).collect::<Vec<_>>(), None, never(), None).map(|o| o.out)
 }
 
-fn ffprobe(file: &Path) -> R<Value> {
-    let o = run("ffprobe", &args!["-v", "error", "-show_format", "-show_streams", "-of", "json", file.display()], None, never(), None)?;
+fn ffprobe(file: &Path) -> R<Value> { ffprobe_with(None, file) }
+fn ffprobe_with(dir: Option<&Path>, file: &Path) -> R<Value> {
+    let o = run(&tool(dir, "ffprobe"), &args!["-v", "error", "-show_format", "-show_streams", "-of", "json", file.display()], None, never(), None)?;
     serde_json::from_str(&o.out).map_err(|e| Error::Msg(e.to_string()))
 }
 fn s<'a>(v: &'a Value, k: &str) -> &'a str { v[k].as_str().unwrap_or("") }
@@ -150,8 +167,9 @@ fn describe(i: &mut Info, v: &Value) {
     i.pix_fmt = pf;
 }
 
-pub fn probe(file: &Path) -> R<Info> {
-    let d = ffprobe(file).map_err(|_| Error::from("읽을 수 없는 영상입니다"))?;
+pub fn probe(file: &Path) -> R<Info> { probe_with(None, file) }
+fn probe_with(dir: Option<&Path>, file: &Path) -> R<Info> {
+    let d = ffprobe_with(dir, file).map_err(|_| Error::from("읽을 수 없는 영상입니다"))?;
     let size = fs::metadata(file)?.len();
     let empty = vec![];
     let st = d["streams"].as_array().unwrap_or(&empty);
@@ -172,10 +190,35 @@ pub fn probe(file: &Path) -> R<Info> {
         path: file.into(), name: file.file_name().unwrap_or_default().to_string_lossy().into(), input: args!["-i", file.display()], size, w, h,
         rotated: rot != 0.0, duration, fps, frames: f(v, "nb_frames") as u64, bitrate, v_index: f(v, "index") as u64,
         audio: a.map(|a| AudioInfo { codec: s(a, "codec_name").into(), channels: f(a, "channels") as u64, index: f(a, "index") as u64 }),
-        ..Default::default()
+        tools: dir.map(Path::to_path_buf), ..Default::default()
     };
     describe(&mut i, v);
     Ok(i)
+}
+
+/// 앞부분을 실제로 풀어 봄. 정보는 읽혀도 풀 수 없는 코덱(AV1 등)을 걸러냄
+fn decodable(i: &Info) -> bool {
+    let mut a = args!["-v", "error", "-nostdin"];
+    a.extend(i.input.clone());
+    a.extend(args!["-map", format!("0:{}", i.v_index)]);
+    if let Some(x) = &i.audio { a.extend(args!["-map", format!("0:{}", x.index)]); }
+    a.extend(args!["-t", "0.5", "-f", "framecrc", "-"]);
+    let Ok(o) = run(&i.ff(), &a, None, never(), None) else { return false };
+    let has = |k: usize| o.out.lines().any(|l| !l.starts_with('#') && l.trim_start().split(',').next().and_then(|x| x.trim().parse::<usize>().ok()) == Some(k));
+    has(0) && (i.audio.is_none() || has(1))
+}
+/// 기본 FFmpeg로 읽어 보고, 안 되면 고급 코덱 팩으로. Err(true)면 팩이 있으면 읽을 수도 있음
+fn open(file: &Path) -> Result<Info, (Error, bool)> {
+    let base = probe(file);
+    if let Ok(i) = &base { if decodable(i) { return Ok(i.clone()); } }
+    let Some(pack) = pack_dir() else {
+        return Err(match base { Ok(_) => (Error::from("기본 기능으로는 풀 수 없는 코덱입니다"), true), Err(e) => (e, true) });
+    };
+    match probe_with(Some(&pack), file) {
+        Ok(i) if decodable(&i) => Ok(i),
+        Ok(_) => Err(("이 영상의 코덱을 풀 수 없습니다".into(), false)),
+        Err(e) => Err((e, false)),
+    }
 }
 
 /// 첨부할 소리 파일의 길이(초)
@@ -245,25 +288,31 @@ fn list(dir: &Path) -> Vec<String> {
 fn ext_of(p: &Path) -> String { p.extension().unwrap_or_default().to_string_lossy().to_lowercase() }
 
 /// 끌어다 놓은 파일·폴더를 작업 목록으로 바꿈
-pub fn collect(paths: &[PathBuf], fps: u32) -> (Vec<Info>, Vec<String>) {
-    let (mut items, mut errors) = (vec![], vec![]);
+pub fn collect(paths: &[PathBuf], fps: u32) -> (Vec<Info>, Vec<String>) { let (a, b, _) = collect_all(paths, fps); (a, b) }
+/// 세 번째 값: 고급 코덱 팩을 받으면 읽을 수도 있는 파일
+pub fn collect_all(paths: &[PathBuf], fps: u32) -> (Vec<Info>, Vec<String>, Vec<PathBuf>) {
+    let (mut items, mut errors, mut need) = (vec![], vec![], vec![]);
+    let mut video = |p: &Path, items: &mut Vec<Info>, errors: &mut Vec<String>| match open(p) {
+        Ok(i) => items.push(i),
+        Err((e, maybe)) => { if maybe { need.push(p.to_path_buf()); } errors.push(format!("{}: {}", p.file_name().unwrap_or_default().to_string_lossy(), e.friendly())); }
+    };
     let mut seen: HashSet<PathBuf> = HashSet::new();
     let name = |p: &Path| p.file_name().unwrap_or_default().to_string_lossy().into_owned();
-    let mut push = |label: String, r: R<Info>| match r { Ok(i) => items.push(i), Err(e) => errors.push(format!("{label}: {}", e.friendly())) };
+    let push = |items: &mut Vec<Info>, errors: &mut Vec<String>, label: String, r: R<Info>| match r { Ok(i) => items.push(i), Err(e) => errors.push(format!("{label}: {}", e.friendly())) };
     for p in paths {
-        let Ok(md) = fs::metadata(p) else { push(name(p), Err("파일을 찾을 수 없습니다".into())); continue };
+        let Ok(md) = fs::metadata(p) else { push(&mut items, &mut errors, name(p), Err("파일을 찾을 수 없습니다".into())); continue };
         let ext = ext_of(p);
         if md.is_dir() {
             let names = list(p);
             let mut any = false;
-            for n in names.iter().filter(|n| !n.starts_with('.') && VIDEO_EXT.contains(&ext_of(Path::new(n)).as_str())) { any = true; push(n.clone(), probe(&p.join(n))); }
+            for n in names.iter().filter(|n| !n.starts_with('.') && VIDEO_EXT.contains(&ext_of(Path::new(n)).as_str())) { any = true; video(&p.join(n), &mut items, &mut errors); }
             for g in group_sequences(&names) {
                 any = true;
-                if seen.insert(p.join(format!("{}{}", g.prefix, g.ext))) { push(if g.prefix.is_empty() { name(p) } else { g.prefix.clone() }, probe_sequence(p, &g, fps)); }
+                if seen.insert(p.join(format!("{}{}", g.prefix, g.ext))) { push(&mut items, &mut errors, if g.prefix.is_empty() { name(p) } else { g.prefix.clone() }, probe_sequence(p, &g, fps)); }
             }
-            if !any { push(name(p), Err("변환할 영상이나 이미지 묶음이 없습니다".into())); }
+            if !any { push(&mut items, &mut errors, name(p), Err("변환할 영상이나 이미지 묶음이 없습니다".into())); }
         } else if VIDEO_EXT.contains(&ext.as_str()) {
-            push(name(p), probe(p));
+            video(p, &mut items, &mut errors);
         } else if IMAGE_EXT.contains(&ext.as_str()) {
             let dir = p.parent().unwrap_or(Path::new("."));
             let found = split_number(&name(p)).and_then(|(a, _, e)| {
@@ -275,12 +324,12 @@ pub fn collect(paths: &[PathBuf], fps: u32) -> (Vec<Info>, Vec<String>) {
             });
             match found {
                 Some(None) => {}
-                Some(Some(g)) => push(name(p), probe_sequence(dir, &g, fps)),
-                None => push(name(p), Err("번호가 이어지는 이미지 묶음이 아닙니다".into())),
+                Some(Some(g)) => push(&mut items, &mut errors, name(p), probe_sequence(dir, &g, fps)),
+                None => push(&mut items, &mut errors, name(p), Err("번호가 이어지는 이미지 묶음이 아닙니다".into())),
             }
-        } else { push(name(p), Err("지원하지 않는 파일입니다".into())); }
+        } else { push(&mut items, &mut errors, name(p), Err("지원하지 않는 파일입니다".into())); }
     }
-    (items, errors)
+    (items, errors, need)
 }
 
 /// 지워지는 임시 폴더
@@ -324,7 +373,7 @@ pub fn thumbnail(i: &Info, width: u32) -> String {
         if !i.seq && i.duration > 1.0 { a.extend(args!["-ss", (i.duration * 0.25).min(20.0)]); }
         a.extend(i.input.clone());
         a.extend(args!["-map", format!("0:{}", i.v_index), "-frames:v", "1", "-vf", format!("scale={width}:-2"), "-q:v", "4", out.display()]);
-        run("ffmpeg", &a, None, never(), None)?;
+        run(&i.ff(), &a, None, never(), None)?;
         Ok(format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(fs::read(out)?)))
     };
     go().unwrap_or_default()
@@ -332,7 +381,7 @@ pub fn thumbnail(i: &Info, width: u32) -> String {
 
 /// 소리 트랙은 있지만 내내 무음인지
 fn is_silent(i: &Info, a: &AudioInfo, cancel: &AtomicBool) -> R<bool> {
-    let o = run("ffmpeg", &args!["-hide_banner", "-nostdin", "-i", i.path.display(), "-map", format!("0:{}", a.index), "-af", "volumedetect", "-f", "null", "-"], None, cancel, None)?;
+    let o = run(&i.ff(), &args!["-hide_banner", "-nostdin", "-i", i.path.display(), "-map", format!("0:{}", a.index), "-af", "volumedetect", "-f", "null", "-"], None, cancel, None)?;
     Ok(after(&o.err, "max_volume:").map_or(false, |v| v.starts_with("-inf") || number(v).map_or(false, |x| x <= -90.0)))
 }
 fn after<'a>(t: &'a str, key: &str) -> Option<&'a str> { t.rfind(key).map(|p| t[p + key.len()..].trim_start()) }
@@ -396,8 +445,9 @@ fn audio_args(p: &Plan, channels: Option<u64>) -> Vec<String> {
     }
 }
 
-fn count_frames(file: &Path) -> R<u64> {
-    let o = run("ffprobe", &args!["-v", "error", "-select_streams", "v:0", "-count_packets", "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", file.display()], None, never(), None)?;
+fn count_frames(file: &Path) -> R<u64> { count_frames_with("ffprobe", file) }
+fn count_frames_with(probe: &str, file: &Path) -> R<u64> {
+    let o = run(probe, &args!["-v", "error", "-select_streams", "v:0", "-count_packets", "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", file.display()], None, never(), None)?;
     Ok(number(o.out.trim()).unwrap_or(0.0) as u64)
 }
 
@@ -414,7 +464,7 @@ fn quality(out: &Path, p: &Plan, i: &Info, mark: Option<&Mark>, cancel: &AtomicB
     a.extend(i.input.clone());
     if let Some(m) = mark { a.extend(args!["-i", m.path.display()]); }
     a.extend(args!["-lavfi", graph, "-f", "null", "-"]);
-    let o = run("ffmpeg", &a, None, cancel, None)?;
+    let o = run(&i.ff(), &a, None, cancel, None)?;
     let score = if vmaf { after(&o.err, "VMAF score:") } else { after(&o.err, "All:") }.and_then(number).ok_or("화질을 읽지 못했습니다")?;
     Ok(if vmaf { (score >= VMAF_MIN, format!("화질 점수 {score:.0}점 (기준 {VMAF_MIN:.0}점)")) } else { (score >= SSIM_MIN, format!("화질 유사도 {:.1}% (기준 {:.0}%)", score * 100.0, SSIM_MIN * 100.0)) })
 }
@@ -446,7 +496,7 @@ pub fn encode(info: &Info, o: &Opt, cancel: &AtomicBool, log: &dyn Fn(&str, &str
     if added.is_some() && plan.audio == PA::Copy { plan.audio = PA::Aac; }
     if o.limit.is_some() { plan.limit = o.limit; }
     log("분석", &format!("{} 여는 중", info.name));
-    let frames = if info.frames > 0 { info.frames } else { count_frames(&info.path)? };
+    let frames = if info.frames > 0 { info.frames } else { count_frames_with(&info.fp(), &info.path)? };
     log("분석", &format!("{}×{}, {}fps, {}프레임, 소리 {}", info.w, info.h, (info.fps * 100.0).round() / 100.0, num(frames), if info.audio.is_some() { "있음" } else { "없음" }));
     if info.hdr { log("주의", "HDR 영상이라 색이 원본과 다르게 보일 수 있습니다"); }
     if info.alpha && plan.ext == ".mp4" { log("설정", "투명한 배경은 검은색으로 채웁니다"); }
@@ -496,7 +546,7 @@ pub fn encode(info: &Info, o: &Opt, cancel: &AtomicBool, log: &dyn Fn(&str, &str
                 _ => {}
             }
         };
-        run("ffmpeg", &a, Some(&tmp_dir.0), cancel, Some(&mut on)).map(|_| ())
+        run(&info.ff(), &a, Some(&tmp_dir.0), cancel, Some(&mut on)).map(|_| ())
     };
     // 입력: 0 원본, 그다음 워터마크와 첨부한 소리
     let mut inputs = info.input.clone();
@@ -710,12 +760,12 @@ mod tests {
         make(&[SRC, &["-f", "lavfi", "-i", "sine=f=440:d=2", "-pix_fmt", "yuv420p", "-c:a", "aac"]].concat(), &d.s("있음.mp4"));
         make(&[SRC, &["-pix_fmt", "yuv420p"]].concat(), &d.s("없음.mp4"));
         make(&["-f", "lavfi", "-i", "sine=f=880:d=1"], &d.s("짧은 음악.wav"));
-        make(&["-f", "lavfi", "-i", "sine=f=880:d=9"], &d.s("긴 음악.mp3"));
-        assert!((probe_audio(&d.p("긴 음악.mp3")).unwrap() - 9.0).abs() < 0.2 && probe_audio(&d.p("없음.mp4")).is_err());
+        make(&["-f", "lavfi", "-i", "sine=f=880:d=9"], &d.s("긴 음악.m4a"));
+        assert!((probe_audio(&d.p("긴 음악.m4a")).unwrap() - 9.0).abs() < 0.2 && probe_audio(&d.p("없음.mp4")).is_err());
         let (yes, no) = (one(d.p("있음.mp4")), one(d.p("없음.mp4")));
         for id in ["kakao", "std", "master"] {
             assert!(probe(&gox(&yes, id, false, None, &Extra { no_audio: true, ..Default::default() }).0.out).unwrap().audio.is_none());
-            for (i, f, mix) in [(&yes, "짧은 음악.wav", false), (&yes, "긴 음악.mp3", true), (&no, "긴 음악.mp3", true), (&no, "짧은 음악.wav", false)] {
+            for (i, f, mix) in [(&yes, "짧은 음악.wav", false), (&yes, "긴 음악.m4a", true), (&no, "긴 음악.m4a", true), (&no, "짧은 음악.wav", false)] {
                 let (r, l) = gox(i, id, false, None, &Extra { audio: Some(AddAudio { path: d.p(f), mix, volume: 0.8 }), ..Default::default() });
                 let o = probe(&r.out).unwrap();
                 assert!((o.duration - 2.0).abs() < 0.15, "{id} {f} {} {l}", o.duration);
@@ -730,6 +780,26 @@ mod tests {
         let r = encode(&one(d.p("long.avi")), &Opt { preset: "global", speed: false, dir: None, gpu: false, limit: None, extra: &Extra::default() }, &c, &|_, _| {}, &|_| c.store(true, Ordering::Relaxed));
         assert!(matches!(r, Err(Error::Cancelled)));
         assert_eq!(list(&d.0), vec!["long.avi"]);
+    }
+    /// 배포 과정에서 SID_TEST_PACK(고급 코덱 팩 폴더)을 주면 실행
+    #[test] fn 기본으로_못_읽는_코덱은_팩으로_읽는다() {
+        let Ok(pack) = std::env::var("SID_TEST_PACK") else { return };
+        let pack = PathBuf::from(pack).canonicalize().unwrap();
+        let d = dir("코덱 팩");
+        let av1 = d.s("새 코덱.webm");
+        let mut a = args!["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=2", "-f", "lavfi", "-i", "sine=d=2", "-c:v", "libsvtav1", "-c:a", "libopus"];
+        a.push(av1.clone());
+        run(&tool(Some(&pack), "ffmpeg"), &a, None, never(), None).unwrap();
+        set_pack_dir(None);
+        let (i, e, need) = collect_all(&[d.p("새 코덱.webm")], 30);
+        assert!(i.is_empty() && e.len() == 1 && need.len() == 1, "{e:?}");
+        set_pack_dir(Some(pack));
+        let i = one(d.p("새 코덱.webm"));
+        assert!(i.tools.is_some());
+        let (r, l) = go(&i, "kakao", false, None);
+        let o = probe(&r.out).unwrap();
+        assert_eq!(o.codec, "h264"); assert!(o.audio.is_some(), "{l}");
+        set_pack_dir(None);
     }
     #[test] fn 잘못된_파일은_이유를_알린다() {
         let d = dir("오류");

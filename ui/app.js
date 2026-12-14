@@ -72,7 +72,7 @@ function fit() {
   paint();
 }
 const refresh = async () => { st.est = await sid.estimate(st.files.map((f) => f.id)); paint(); fit(); };
-async function added({ added: list, errors }) {
+async function added({ added: list, errors, need = [] }) {
   for (const f of list) {
     f.btn = el('button', { type: 'button', className: 'thumb', title: f.name, onclick: () => { st.hero = f.id; paint(); fit(); } }, el('span', { className: 'pic' }, ...(f.thumb ? [el('img', { src: f.thumb, alt: '' })] : [])), el('b', { textContent: f.name.replace(/\.[^.]+$/, '') }));
     f.btn.dataset.id = f.id;
@@ -82,6 +82,7 @@ async function added({ added: list, errors }) {
   say(errors.join('\n'));
   if (list.length) { st.hero = list[0].id; tab('enc'); }
   await refresh();
+  if (need.length) openAddons(need);
 }
 async function drop(list) { if (running()) return; for (const f of list) { st.files = st.files.filter((y) => y !== f); f.cell.remove(); await sid.removeFile(f.id); } say(''); refresh(); }
 const busy = async (p) => { if (running()) return; say('파일을 읽는 중입니다', false); try { await added(await p); } catch { say('파일을 읽지 못했습니다'); } };
@@ -199,6 +200,45 @@ function onUpdate(u) {
   if (st.update.stage === 'done' && !timer && !running()) { countdown = 5; timer = setInterval(tick, 1000); }
   paintUpdate();
 }
+/* 추가 기능: 기본 설치에 없는 기능은 필요할 때 받음 */
+const ad = { list: [], got: {}, err: {}, need: [] };
+async function loadAddons() {
+  const r = await sid.addons(); ad.list = r.list; ad.error = r.error; paintAddons();
+}
+function paintAddons() {
+  const n = ad.list.filter((a) => a.installed);
+  $('#addonsSum').textContent = n.length ? `${n.length}개 설치됨` : '';
+  const need = ad.need.length;
+  $('#addWhy').textContent = need ? `${base(ad.need[0])}${need > 1 ? ` 외 ${need - 1}개` : ''}는 기본 기능으로 읽을 수 없는 형식입니다. 고급 코덱 팩을 받으면 바로 이어서 추가합니다.` : '필요한 기능만 받아서 씁니다. 기본 설치는 가볍게 유지합니다.';
+  const shown = need ? ad.list.filter((a) => a.id === 'codecs') : ad.list;
+  $('#addList').replaceChildren(...(shown.length ? shown.map((a) => {
+    const g = ad.got[a.id], busy = a.getting || g;
+    const btn = el('button', { type: 'button', className: a.installed && !a.old ? 'white sm' : 'green', textContent: busy ? '받는 중' : a.installed ? (a.old ? '새 버전 받기' : '삭제') : `받기 (${size(a.size)})`, disabled: !!busy || running() });
+    btn.onclick = () => a.installed && !a.old ? removeAddon(a) : getAddon(a);
+    const kids = [el('div', { className: 't' }, el('b', { textContent: a.name }), ...(a.installed ? [el('span', { className: 'tag', textContent: '설치됨' })] : []), btn), el('p', { textContent: a.desc })];
+    if (g) { const bar = el('div', { className: 'pbar' }, el('i')); bar.firstChild.style.width = Math.min(100, g.got * 100 / (g.size || 1)) + '%'; kids.push(bar, el('div', { className: 'st', textContent: `${size(g.got || 1)} / ${size(g.size || 1)}` })); }
+    else if (a.installed) kids.push(el('div', { className: 'st', textContent: `차지하는 용량 ${size(a.used || 1)}` }));
+    if (ad.err[a.id]) kids.push(el('div', { className: 'st err', textContent: ad.err[a.id] }));
+    return el('div', { className: 'ad' }, ...kids);
+  }) : [el('div', { className: 'none', textContent: ad.error || '받을 수 있는 추가 기능이 없습니다.' })]));
+}
+async function openAddons(need = []) {
+  ad.need = need; $('#addList').replaceChildren(el('div', { className: 'none', textContent: '목록을 불러오는 중입니다' })); paintAddons();
+  if (!$('#addDlg').open) $('#addDlg').showModal();
+  await loadAddons();
+}
+async function getAddon(a) {
+  ad.err[a.id] = ''; ad.got[a.id] = { got: 0, size: a.size }; paintAddons();
+  try { await sid.installAddon(a.id); } catch (e) { ad.err[a.id] = String(e); }
+  delete ad.got[a.id]; await loadAddons();
+  if (!ad.err[a.id] && a.id === 'codecs' && ad.need.length) { const n = ad.need; ad.need = []; $('#addDlg').close(); busy(sid.addFiles(n)); }
+}
+async function removeAddon(a) { ad.err[a.id] = ''; try { await sid.removeAddon(a.id); } catch (e) { ad.err[a.id] = String(e); } await loadAddons(); }
+function onAddon(e) {
+  if (e.done) { if (e.error) ad.err[e.id] = e.error; return; }
+  ad.got[e.id] = { got: e.got, size: e.size }; paintAddons();
+}
+
 const view = (v) => { B.dataset.view = v; paintUpdate(); if (v === 'main') fit(); };
 
 (async () => {
@@ -225,7 +265,9 @@ const view = (v) => { B.dataset.view = v; paintUpdate(); if (v === 'main') fit()
   addEventListener('contextmenu', (e) => { if (!e.target.closest('#log, #msg')) e.preventDefault(); });
   addEventListener('keydown', (e) => { if (e.key === 'F5' || (e.ctrlKey && 'rRpP'.includes(e.key))) e.preventDefault(); });
   addEventListener('resize', fit);
-  sid.on('encode', onEncode); sid.on('update', onUpdate);
+  sid.on('encode', onEncode); sid.on('update', onUpdate); sid.on('addon', onAddon);
+  click('#addonsBtn', () => openAddons()); click('#addClose', () => { ad.need = []; $('#addDlg').close(); });
+  loadAddons().catch(() => {});
   tab('enc'); paint(); paintUpdate();
   if (i.selftest) { window.__added = added; B.append(el('script', { src: 'selftest.js' })); }
 })();

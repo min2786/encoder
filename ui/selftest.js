@@ -37,7 +37,22 @@
     $('#tabs button[data-tab=his]').click();
     await until('완료 내역', () => document.querySelectorAll('.h').length === 2, 5000);
     await shot('6-history');
-    $('#settings').click(); await shot('7-settings');
+    // 기본 기능으로 못 읽는 영상 → 고급 코덱 팩을 받고 이어서 추가
+    const sample = await invoke('selftest_sample');
+    if (sample) {
+      $('#tabs button[data-tab=enc]').click();
+      await window.__added(await window.sid.addFiles([sample]));
+      await until('추가 기능 창', () => $('#addDlg').open && $('#addList .ad button.green'), 30000);
+      await shot('7-addon-ask');
+      $('#addList .ad button.green').click();
+      await until('팩 받는 중', () => $('#addList .pbar') || !$('#addDlg').open, 60000);
+      await shot('8-addon-get');
+      await until('팩으로 추가', () => document.querySelectorAll('.thumb[data-id]').length === 3, 600000);
+      result.pack = true;
+      await shot('9-addon-added');
+    }
+    $('#settings').click(); await shot('10-settings');
+    if (sample) { $('#addonsBtn').click(); await until('설치됨', () => $('#addList .tag'), 30000); await shot('11-addons'); $('#addClose').click(); }
     if (window.__errors.length) throw new Error(window.__errors.join('; '));
     if (bad.size) throw new Error('잘린 영역: ' + [...bad].join(' | '));
     result.ok = true;
