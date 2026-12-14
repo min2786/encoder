@@ -40,7 +40,7 @@ if ! grep -q -- '-lstdc++' $V; then if grep -q '^Libs.private:' $V; then sed -i 
 get https://ffmpeg.org/releases/ffmpeg-$FFMPEG.tar.xz ffmpeg J
 cd ffmpeg
 ./configure --prefix=$WORK/ffout --target-os=mingw32 --arch=x86_64 --cross-prefix=$HOST- --cc=$CC --cxx=$CXX --pkg-config=pkg-config --pkg-config-flags=--static \
-  --enable-gpl --enable-shared --disable-static --disable-autodetect --disable-doc --disable-ffplay --disable-avdevice --disable-network --disable-debug \
+  --enable-gpl --enable-shared --disable-static --disable-autodetect --disable-doc --disable-ffplay --disable-indevs --enable-indev=lavfi --disable-outdevs --disable-network --disable-debug \
   --enable-w32threads --enable-zlib --enable-libx264 --enable-libx265 --enable-libvmaf --enable-ffnvcodec --enable-nvenc \
   --extra-cflags="-I$P/include" --extra-ldflags="-L$P/lib" >/dev/null
 make -s -j$J >/dev/null && make -s install >/dev/null
